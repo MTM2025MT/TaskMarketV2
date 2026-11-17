@@ -2,6 +2,7 @@
 
 Decisions that are **not** in [TaskMarket-BUILD-SPEC.md](TaskMarket-BUILD-SPEC.md). One entry per decision, newest last.
 Entries marked **⚠ Spec conflict** differ from the letter of the spec and have been reported to the owner.
+**✅ Approved by owner** means the owner reviewed the entry and chose to keep it.
 
 ---
 
@@ -17,7 +18,8 @@ Reason: FluentAssertions v8+ has a paid commercial license; Shouldly is free. Sp
 **D-003 · 2026-11-17 · Second test project `tests/TaskMarket.Api.IntegrationTests` on LocalDB**
 Reason: spec §16 and every "Done when" need end-to-end tests (WebApplicationFactory + real SQL Server);
 keeping them out of `Domain.Tests` keeps the domain tests pure and database-free.
-**⚠ Spec conflict:** §4 lists one test project (`TaskMarket.Domain.Tests`). Approved during Phase 1 planning.
+**⚠ Spec conflict:** §4 lists one test project (`TaskMarket.Domain.Tests`).
+**✅ Approved by owner, 2026-11-17** (keep as is).
 
 **D-004 · 2026-11-17 · Policy unit tests live in the IntegrationTests project**
 Reason: avoids a third test project; they use a recording fake `ISender` and need no database.
@@ -47,6 +49,7 @@ confirmed account may submit a contractor profile; the Contractor role is added 
 in the JWT after the next refresh. Admin comes from `Seed:Admin:*` config (user-secrets / env vars).
 Note: §7 row 0.5 names the actor "Contractor"; it is read as "an account becoming a contractor", since nobody
 has the role before submitting.
+**✅ Approved by owner, 2026-11-17** (keep as is).
 
 **D-011 · 2026-11-17 · Login requires a confirmed email; `account_valid` = confirmed && contractor not suspended**
 Reason: §2 asks that a suspended contractor or inactive account gets `account_valid = false`.
@@ -63,6 +66,7 @@ Reason: the JWT bearer middleware validates lifetimes against real time, so toke
 Reason: a bad link is invalid input for the guest.
 **⚠ Spec conflict (possible):** §14 maps "Conflict (invalid state)" to 409; an expired token could be read as an
 invalid state. Already-confirmed accounts do return 409.
+**✅ Approved by owner, 2026-11-17** (keep 400).
 
 **D-015 · 2026-11-17 · 401 Unauthorized added to the ErrorOr → ProblemDetails mapping**
 Reason: bad credentials and bad refresh tokens; §14 only lists 400/404/409/403.
@@ -74,6 +78,7 @@ profile through the same `POST /api/contractor-profiles`.
 **D-017 · 2026-11-17 · Admin seeding uses `UserAccount.CreatePreconfirmed` (no events)**
 Reason: seeding must not send a verification email. Only used by startup seeding, never by commands.
 **⚠ Spec conflict:** §5 says every state change raises the §7 events; this seed-only factory raises none.
+**✅ Approved by owner, 2026-11-17** (keep as is).
 
 ## Building blocks
 
