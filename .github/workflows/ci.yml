@@ -43,7 +43,12 @@ jobs:
           SA_PASSWORD: ${{ secrets.CI_SQL_PASSWORD }}
         run: |
           if [ -z "$SA_PASSWORD" ]; then
-            echo "::error::Repository secret CI_SQL_PASSWORD is not set (Settings > Secrets and variables > Actions)."
+            # Dependabot PRs only receive Dependabot secrets, never Actions secrets.
+            if [ "${{ github.actor }}" = "dependabot[bot]" ]; then
+              echo "::error::CI_SQL_PASSWORD is not set as a Dependabot secret (Settings > Secrets and variables > Dependabot). Add it, then re-run this job."
+            else
+              echo "::error::Repository secret CI_SQL_PASSWORD is not set (Settings > Secrets and variables > Actions)."
+            fi
             exit 1
           fi
 

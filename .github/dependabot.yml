@@ -18,6 +18,10 @@ updates:
         patterns:
           - "Microsoft.*"
           - "System.*"
+        # Test packages belong only to the test-tools group (otherwise two PRs bump the same line).
+        exclude-patterns:
+          - "Microsoft.NET.Test.Sdk"
+          - "Microsoft.AspNetCore.Mvc.Testing"
     ignore:
       # The spec pins the platform to .NET 10 / EF Core 10 (section 3); do not propose 11.x framework packages.
       - dependency-name: "Microsoft.AspNetCore.*"
