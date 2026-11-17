@@ -117,6 +117,7 @@ Reason: added together with `FakePaymentGateway`, rather than an empty interface
 
 **D-026 · 2026-11-17 · Bogus seeding deferred to Phase 2**
 Reason: categories and tasks do not exist yet; only roles and the Admin user are seeded now.
+Status: **done in Phase 2**, see D-047.
 
 ## CI and repository
 
@@ -152,3 +153,88 @@ Status: **applied** (owner ran `gh auth setup-git` on 2026-11-17). Plain `git pu
 **D-034 · 2026-11-17 · Branch protection on `main` skipped for now**
 Reason: the repo is private on the GitHub Free plan, where branch protection and rulesets are unavailable.
 Revisit with GitHub Pro or a public repo.
+
+## Phase 2 – Marketplace (tasks, offers, bidding, hire)
+
+**D-035 · 2026-11-17 · SendDirectOffer also moves the Task `Draft → OfferPending`**
+Reason (owner choice in planning): P9 returns the task to Draft when a direct offer ends, so the task must leave Draft
+when the offer is sent. The SendDirectOffer handler changes both aggregates (same module, one transaction); the Task
+raises no event of its own. One open direct offer per task; PublishTask is refused while OfferPending.
+**⚠ Spec conflict:** §5 says every state change raises exactly the §7 events; this Task change raises none.
+
+**D-036 · 2026-11-17 · New Customer command UpdateTaskDraft → TaskDraftUpdated (Draft only)**
+Reason (owner choice in planning): without it a task returned to Draft with a past ScheduledDate could never be
+published or offered again. Route `PUT /api/tasks/{id}`.
+**⚠ Spec conflict:** the command and event are not in §7.
+
+**D-037 · 2026-11-17 · Task photos are URLs**
+Reason (owner choice): at most 10 absolute http/https URLs, set on create/update draft, stored as a JSON column.
+No file upload or storage abstraction yet.
+
+**D-038 · 2026-11-17 · Guard rules: no self-dealing, one open bid per contractor, bids only while Published**
+Reason (owner choice, not in spec): a contractor account can't bid on or get a direct offer for its own task (§15 lets
+one account be both); at most one non-terminal bid per contractor per task (backed by a filtered unique index); every
+bid command needs the task Published **and** the bid's bidding round = the task's current round, so bids left open
+when bidding closes without a hire can no longer be acted on.
+
+**D-039 · 2026-11-17 · Service categories are seeded reference data; city is free text**
+Reason: §2 asks for categories but they are not an aggregate. `ServiceCategories` (int id, name, 10 rows) is seeded
+by the migration; read-only `GET /api/categories`, no admin CRUD. City is trimmed free text compared with SQL Server's
+case-insensitive collation. Contractor skills are the category ids, stored as a JSON column on ContractorProfile (the
+plan said a `ContractorSkills` table; a primitive collection was simpler and EF translates `Contains` to OPENJSON).
+
+**D-040 · 2026-11-17 · HireContractor creates the JobContract and marks the Task Assigned in one transaction**
+Reason: row 1.21 names both ("JobContract (created) + Task marked Assigned"). Idempotent by the source offer/bid id
+(unique index on `JobContracts.SourceId`).
+**⚠ Spec conflict (possible):** §4 says a module never changes another module's aggregate directly; this Execution
+command changes a Marketplace aggregate. Read as the explicit exception of row 1.21 (the command is sent by P7).
+
+**D-041 · 2026-11-17 · System commands carry their cause and do nothing once the state moved on**
+Reason: §5/§16 idempotency. `ReturnTaskToDraft(TaskId, DirectOfferId?, BiddingRound?)` returns the task only for that
+offer or round; `CloseBidding(TaskId, BiddingRound)` and `MatchContractors(TaskId, BiddingRound)` only act in that
+round; CloseBidding without an accepted bid waits for `BiddingEndsAtUtc`. If the hire (P7) is processed before P8's
+CloseBidding, the task is already Assigned and no BiddingClosed event is raised (nothing is open any more).
+
+**D-042 · 2026-11-17 · Negotiation semantics**
+Reason: §9 does not say which accept command applies after counters. AcceptDirectOffer / DeclineDirectOffer /
+AcceptBid act only on the original, uncountered offer/bid; after a counter use AcceptCounter*/RejectCounter*.
+A rejected counter is not terminal: the rejecting side may counter with any positive price, the last sender only with
+an improved price. Counters may change the proposed date freely. ExpireDirectOffer (P4) fires only if the contractor
+has not acted on the offer at all; the timeout counts from when the offer was sent.
+
+**D-043 · 2026-11-17 · Optimistic concurrency and filtered unique indexes; conflicts → 409**
+Reason: two requests on the same aggregate (e.g. two bids accepted at once). Shadow `rowversion` on Tasks,
+DirectOffers, Bids, ChatChannels, JobContracts; filtered unique indexes: one open direct offer per task, one open bid
+per contractor and task, one accepted bid per bidding round, one chat per task+customer+contractor, one contract per
+source. `DbUpdateConcurrencyException` and unique-index violations are mapped to 409 ProblemDetails
+(`code: Concurrency.Conflict`) by an API exception handler.
+
+**D-044 · 2026-11-17 · JobContract in Phase 2 is created only, state `AwaitingPayment`**
+Reason: payment, work, cancel and dispute rows belong to Phases 3 and 4. Every contract counts as active for
+ReturnTaskToDraft until cancellation exists.
+
+**D-045 · 2026-11-17 · P9's `HireCancelled` trigger deferred to Phase 3**
+Reason: HireCancelled (row 2.3) does not exist yet.
+
+**D-046 · 2026-11-17 · Notifications via `INotificationService` (email)**
+Reason: §12 names `INotificationService`. Implemented over `IEmailSender`. Notification handlers (not policies: they
+send no commands) for TaskMatchedWithContractors (row 1.11), DirectOfferSent and ContractorHired. Delivery is
+at-least-once (a retried outbox message may send an email twice).
+
+**D-047 · 2026-11-17 · Bogus demo data: Development only, `Seed:DemoData:Enabled`**
+Reason: D-026. 5 customers and 8 active contractors (`customerN@` / `contractorN@demo.taskmarket.local`), 3 tasks per
+customer (one published). Password from `Seed:DemoData:Password` (user-secrets). Runs once. Accounts and profiles are
+created without events (like D-017); published tasks keep their events so P5/P6 run.
+
+**D-048 · 2026-11-17 · Rating and past jobs are empty in contractor read models until Phase 3**
+Reason: reviews and completed work do not exist yet; `rating` is null, `reviewCount` 0, `pastJobs` [].
+
+**D-049 · 2026-11-17 · Chat: REST only, per-message read by the recipient**
+Reason: §13 "plain REST first". Messages are child entities of ChatChannel; MarkMessageAsRead only by the
+recipient (409 for the sender), already read → success without a new event.
+
+**D-050 · 2026-11-17 · Task visibility and extra read endpoints**
+Reason: needed by a client, not business rules. `GET /api/tasks/mine`, `GET /api/tasks/{id}` (visible to the
+customer, to contractors with an offer/bid/contract on it, and to everyone while Published), `GET /api/chats`.
+"Offers and bids on my task" is one paginated list (Kind = DirectOffer | Bid), newest activity first.
+

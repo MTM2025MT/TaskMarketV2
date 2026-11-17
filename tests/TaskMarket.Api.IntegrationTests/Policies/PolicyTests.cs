@@ -44,7 +44,7 @@ public class PolicyTests
     }
 
     /// <summary>Records commands sent by a policy and returns <see cref="Response"/>.</summary>
-    private sealed class RecordingSender : ISender
+    internal sealed class RecordingSender : ISender
     {
         public List<object> Sent { get; } = [];
 
