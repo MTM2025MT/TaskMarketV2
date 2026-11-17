@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using TaskMarket.Api.Common;
 using TaskMarket.Application;
 using TaskMarket.Application.Common.Behaviors;
 using TaskMarket.Infrastructure;
@@ -18,7 +19,11 @@ builder.Services.AddMediator(options =>
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 builder.Services.AddProblemDetails();
-builder.Services.AddOpenApi();
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer<BearerSecuritySchemeTransformer>();
+    options.AddOperationTransformer<BearerSecurityRequirementTransformer>();
+});
 
 const string FrontendCorsPolicy = "Frontend";
 builder.Services.AddCors(options => options.AddPolicy(FrontendCorsPolicy, policy => policy
@@ -37,7 +42,11 @@ app.UseStatusCodePages();
 if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
-    app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "TaskMarket API v1"));
+    app.UseSwaggerUI(options =>
+    {
+        options.SwaggerEndpoint("/openapi/v1.json", "TaskMarket API v1");
+        options.EnablePersistAuthorization(); // keep the token across page reloads
+    });
 }
 
 app.UseHttpsRedirection();
