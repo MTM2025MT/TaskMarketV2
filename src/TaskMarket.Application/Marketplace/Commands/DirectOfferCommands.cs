@@ -17,7 +17,8 @@ public sealed record SendDirectOffer(
     Guid TaskId,
     Guid ContractorProfileId,
     decimal Price,
-    DateTime ProposedDateUtc) : ICommand<ErrorOr<SendDirectOfferResult>>;
+    DateTime ProposedDateUtc,
+    string? Note = null) : ICommand<ErrorOr<SendDirectOfferResult>>;
 
 public sealed record SendDirectOfferResult(Guid DirectOfferId);
 
@@ -31,7 +32,8 @@ public sealed record DeclineDirectOffer(Guid ActorAccountId, Guid DirectOfferId)
 public sealed record ExpireDirectOffer(Guid DirectOfferId) : ICommand<ErrorOr<Success>>;
 
 /// <summary>1.6 Customer or Contractor SubmitCounterOffer -> CounterOfferSubmitted.</summary>
-public sealed record SubmitCounterOffer(Guid ActorAccountId, Guid DirectOfferId, decimal Price, DateTime ProposedDateUtc)
+public sealed record SubmitCounterOffer(
+    Guid ActorAccountId, Guid DirectOfferId, decimal Price, DateTime ProposedDateUtc, string? Note = null)
     : ICommand<ErrorOr<Success>>;
 
 /// <summary>1.7 AcceptCounterOffer (the side that did not send the last offer) -> CounterOfferAccepted (triggers P7).</summary>
@@ -50,6 +52,7 @@ public sealed class SendDirectOfferValidator : AbstractValidator<SendDirectOffer
         RuleFor(x => x.CustomerAccountId).NotEmpty();
         RuleFor(x => x.TaskId).NotEmpty();
         RuleFor(x => x.ContractorProfileId).NotEmpty();
+        RuleFor(x => x.Note).MaximumLength(Negotiation.MaxNoteLength);
     }
 }
 
@@ -59,6 +62,7 @@ public sealed class SubmitCounterOfferValidator : AbstractValidator<SubmitCounte
     {
         RuleFor(x => x.ActorAccountId).NotEmpty();
         RuleFor(x => x.DirectOfferId).NotEmpty();
+        RuleFor(x => x.Note).MaximumLength(Negotiation.MaxNoteLength);
     }
 }
 
@@ -95,7 +99,7 @@ public sealed class SendDirectOfferHandler(
 
         var now = clock.UtcNow;
         var sent = DirectOffer.Send(task.Id, task.CustomerAccountId, profile.Id, profile.UserAccountId,
-            command.Price, command.ProposedDateUtc, now);
+            command.Price, command.ProposedDateUtc, command.Note, now);
         if (sent.IsError)
         {
             return sent.Errors;
@@ -209,7 +213,7 @@ public sealed class SubmitCounterOfferHandler(IDirectOfferRepository offers, ITa
     protected override Guid OfferIdOf(SubmitCounterOffer command) => command.DirectOfferId;
 
     protected override ErrorOr<Success> Act(SubmitCounterOffer command, DirectOffer offer, NegotiationSide side, DateTime nowUtc) =>
-        offer.SubmitCounter(side, command.Price, command.ProposedDateUtc, nowUtc);
+        offer.SubmitCounter(side, command.Price, command.ProposedDateUtc, command.Note, nowUtc);
 }
 
 public sealed class AcceptCounterOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)

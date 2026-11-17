@@ -19,7 +19,7 @@ public class DirectOfferTests
 
     private static DirectOffer Sent(decimal price = 100m)
     {
-        var offer = DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, price, Proposed, Now).Value;
+        var offer = DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, price, Proposed, null, Now).Value;
         offer.ClearDomainEvents();
         return offer;
     }
@@ -28,7 +28,7 @@ public class DirectOfferTests
     private static DirectOffer CounteredByContractor()
     {
         var offer = Sent();
-        offer.SubmitCounter(Contractor, 150m, Proposed, Now);
+        offer.SubmitCounter(Contractor, 150m, Proposed, null, Now);
         offer.ClearDomainEvents();
         return offer;
     }
@@ -37,7 +37,7 @@ public class DirectOfferTests
     [Fact]
     public void Given_valid_terms_When_SendDirectOffer_Then_DirectOfferSent()
     {
-        var offer = DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, 120m, Proposed, Now).Value;
+        var offer = DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, 120m, Proposed, null, Now).Value;
 
         var evt = offer.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<DirectOfferSent>();
         evt.DirectOfferId.ShouldBe(offer.Id);
@@ -52,7 +52,7 @@ public class DirectOfferTests
     [Fact]
     public void Given_bad_terms_When_SendDirectOffer_Then_validation_errors()
     {
-        var result = DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, 0m, Now, Now);
+        var result = DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, 0m, Now, null, Now);
 
         result.Errors.ShouldContain(DomainErrors.Negotiation.PriceMustBePositive);
         result.Errors.ShouldContain(DomainErrors.Negotiation.ProposedDateMustBeInFuture);
@@ -62,7 +62,7 @@ public class DirectOfferTests
     [Fact]
     public void Given_contractor_is_the_customer_When_SendDirectOffer_Then_CannotDealWithOwnTask()
     {
-        DirectOffer.Send(TaskId, CustomerId, ProfileId, CustomerId, 100m, Proposed, Now)
+        DirectOffer.Send(TaskId, CustomerId, ProfileId, CustomerId, 100m, Proposed, null, Now)
             .FirstError.ShouldBe(DomainErrors.Negotiation.CannotDealWithOwnTask);
     }
 
@@ -140,7 +140,7 @@ public class DirectOfferTests
     public void Given_only_the_customer_improved_the_offer_When_ExpireDirectOffer_Then_it_still_expires()
     {
         var offer = Sent(100m);
-        offer.SubmitCounter(Customer, 110m, Proposed, Now.AddHours(1));
+        offer.SubmitCounter(Customer, 110m, Proposed, null, Now.AddHours(1));
         offer.ClearDomainEvents();
 
         offer.Expire(Timeout, Now + Timeout);
@@ -154,7 +154,7 @@ public class DirectOfferTests
     {
         var offer = Sent(100m);
 
-        offer.SubmitCounter(Contractor, 300m, Proposed.AddDays(1), Now).IsError.ShouldBeFalse();
+        offer.SubmitCounter(Contractor, 300m, Proposed.AddDays(1), null, Now).IsError.ShouldBeFalse();
 
         var evt = offer.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<CounterOfferSubmitted>();
         evt.By.ShouldBe(Contractor);
@@ -175,7 +175,7 @@ public class DirectOfferTests
     {
         var offer = CounteredByContractor(); // last: contractor 150
 
-        var result = offer.SubmitCounter(side, price, Proposed, Now);
+        var result = offer.SubmitCounter(side, price, Proposed, null, Now);
 
         result.IsError.ShouldBe(!allowed);
         if (!allowed)
@@ -192,13 +192,13 @@ public class DirectOfferTests
     {
         var offer = Sent(100m);
 
-        offer.SubmitCounter(Customer, price, Proposed, Now).IsError.ShouldBe(!allowed);
+        offer.SubmitCounter(Customer, price, Proposed, null, Now).IsError.ShouldBe(!allowed);
     }
 
     [Fact]
     public void Given_bad_terms_When_SubmitCounterOffer_Then_validation_errors()
     {
-        var result = Sent().SubmitCounter(Contractor, -5m, Now.AddDays(-1), Now);
+        var result = Sent().SubmitCounter(Contractor, -5m, Now.AddDays(-1), null, Now);
 
         result.Errors.ShouldContain(DomainErrors.Negotiation.PriceMustBePositive);
         result.Errors.ShouldContain(DomainErrors.Negotiation.ProposedDateMustBeInFuture);
@@ -244,7 +244,7 @@ public class DirectOfferTests
         offer.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<CounterOfferRejected>().By.ShouldBe(Customer);
         offer.Status.ShouldBe(DirectOfferStatus.Countered);
         offer.AcceptCounter(Customer, Now).FirstError.ShouldBe(DomainErrors.Negotiation.NoOpenCounter);
-        offer.SubmitCounter(Customer, 120m, Proposed, Now).IsError.ShouldBeFalse();
+        offer.SubmitCounter(Customer, 120m, Proposed, null, Now).IsError.ShouldBeFalse();
     }
 
     [Fact]
@@ -253,8 +253,8 @@ public class DirectOfferTests
         var offer = CounteredByContractor();
         offer.RejectCounter(Customer, Now);
 
-        offer.SubmitCounter(Contractor, 160m, Proposed, Now).FirstError.ShouldBe(DomainErrors.Negotiation.MustImprovePrice);
-        offer.SubmitCounter(Contractor, 140m, Proposed, Now).IsError.ShouldBeFalse();
+        offer.SubmitCounter(Contractor, 160m, Proposed, null, Now).FirstError.ShouldBe(DomainErrors.Negotiation.MustImprovePrice);
+        offer.SubmitCounter(Contractor, 140m, Proposed, null, Now).IsError.ShouldBeFalse();
     }
 
     // 1.9 EndDirectOfferNegotiation -> DirectOfferNegotiationEnded
@@ -290,7 +290,7 @@ public class DirectOfferTests
 
         offer.Accept(Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         offer.Decline(Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
-        offer.SubmitCounter(Contractor, 50m, Proposed, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
+        offer.SubmitCounter(Contractor, 50m, Proposed, null, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         offer.AcceptCounter(Customer, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         offer.RejectCounter(Customer, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         offer.EndNegotiation(Customer, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
@@ -305,5 +305,31 @@ public class DirectOfferTests
         offer.SideOf(CustomerId).ShouldBe(Customer);
         offer.SideOf(ContractorId).ShouldBe(Contractor);
         offer.SideOf(Guid.NewGuid()).ShouldBeNull();
+    }
+
+    // D-059: optional note on every round, at most 500 characters.
+    [Fact]
+    public void Given_notes_When_sending_and_countering_Then_each_round_keeps_its_note()
+    {
+        var offer = DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, 100m, Proposed, " Bring a ladder ", Now).Value;
+        offer.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<DirectOfferSent>().Note.ShouldBe("Bring a ladder");
+        offer.ClearDomainEvents();
+
+        offer.SubmitCounter(Contractor, 150m, Proposed, "Parts included", Now).IsError.ShouldBeFalse();
+
+        offer.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<CounterOfferSubmitted>().Note.ShouldBe("Parts included");
+        offer.Rounds.Select(r => r.Note).ShouldBe(["Bring a ladder", "Parts included"]);
+        offer.Note.ShouldBe("Parts included");
+    }
+
+    [Fact]
+    public void Given_note_longer_than_500_When_sending_or_countering_Then_NoteTooLong()
+    {
+        var tooLong = new string('x', Negotiation.MaxNoteLength + 1);
+
+        DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, 100m, Proposed, tooLong, Now)
+            .FirstError.ShouldBe(DomainErrors.Negotiation.NoteTooLong);
+        Sent().SubmitCounter(Contractor, 150m, Proposed, tooLong, Now).FirstError.ShouldBe(DomainErrors.Negotiation.NoteTooLong);
+        DirectOffer.Send(TaskId, CustomerId, ProfileId, ContractorId, 100m, Proposed, new string('x', 500), Now).IsError.ShouldBeFalse();
     }
 }

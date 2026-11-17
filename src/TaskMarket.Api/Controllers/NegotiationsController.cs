@@ -10,8 +10,8 @@ using TaskMarket.Application.Marketplace.Queries;
 
 namespace TaskMarket.Api.Controllers;
 
-/// <summary>A counter offer or counter bid: a new price and proposed date.</summary>
-public sealed record CounterRequest(decimal Price, DateTime ProposedDateUtc);
+/// <summary>A counter offer or counter bid: a new price and proposed date, with an optional note (D-059).</summary>
+public sealed record CounterRequest(decimal Price, DateTime ProposedDateUtc, string? Note = null);
 
 /// <summary>Direct offers (rows 1.3 to 1.9). The side of the caller (customer or contractor) is checked in the handler.</summary>
 [Route("api/direct-offers")]
@@ -47,7 +47,7 @@ public sealed class DirectOffersController(ISender sender) : ApiController
     [HttpPost("{id:guid}/counter")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public Task<IActionResult> Counter(Guid id, CounterRequest request, CancellationToken cancellationToken) =>
-        Run(new SubmitCounterOffer(User.GetAccountId(), id, request.Price, request.ProposedDateUtc), cancellationToken);
+        Run(new SubmitCounterOffer(User.GetAccountId(), id, request.Price, request.ProposedDateUtc, request.Note), cancellationToken);
 
     /// <summary>1.7 AcceptCounterOffer (the side that did not send the last offer).</summary>
     [HttpPost("{id:guid}/accept-counter")]
@@ -101,7 +101,7 @@ public sealed class BidsController(ISender sender) : ApiController
     [HttpPost("{id:guid}/counter")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public Task<IActionResult> Counter(Guid id, CounterRequest request, CancellationToken cancellationToken) =>
-        Run(new SubmitCounterBid(User.GetAccountId(), id, request.Price, request.ProposedDateUtc), cancellationToken);
+        Run(new SubmitCounterBid(User.GetAccountId(), id, request.Price, request.ProposedDateUtc, request.Note), cancellationToken);
 
     /// <summary>1.15 AcceptCounterBid (the side that did not send the last offer).</summary>
     [HttpPost("{id:guid}/accept-counter")]

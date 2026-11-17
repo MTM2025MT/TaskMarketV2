@@ -14,20 +14,30 @@ public enum TaskItemStatus
     Published = 3,
     BiddingClosed = 4,
     Assigned = 5,
+
+    /// <summary>Cancelled by the customer before anybody was hired (D-051). Terminal.</summary>
+    Cancelled = 6,
 }
 
-/// <summary>Editable details of a draft task. Category, city and date may be missing in a draft.</summary>
+/// <summary>
+/// Editable details of a draft task. Category, city, address and date may be missing in a draft; they are required
+/// to publish or send a direct offer. Budget is optional (D-056).
+/// </summary>
 public sealed record TaskDetails(
     string Title,
     string? Description,
     int? CategoryId,
     string? City,
+    string? Street,
+    string? Building,
+    string? AddressDetails,
     DateTime? ScheduledDateUtc,
+    decimal? Budget,
     IReadOnlyList<string> PhotoUrls);
 
 /// <summary>
 /// The "Task" aggregate of the spec (named TaskItem to avoid clashing with System.Threading.Tasks.Task).
-/// Rows 1.1, 1.10, 1.11, 1.20, 1.21 (marked Assigned), 1.22.
+/// Rows 1.1, 1.10, 1.11, 1.20, 1.21 (marked Assigned), 1.22, plus UpdateTaskDraft (D-036) and CancelTaskBeforeHire (D-051).
 /// </summary>
 public sealed class TaskItem : AggregateRoot<Guid>
 {
@@ -40,11 +50,25 @@ public sealed class TaskItem : AggregateRoot<Guid>
     public string Title { get; private set; } = null!;
     public string? Description { get; private set; }
     public int? CategoryId { get; private set; }
+
+    /// <summary>Visible to everyone who can see the task.</summary>
     public string? City { get; private set; }
+
+    /// <summary>Full address (D-055): visible only to the customer and, after hire, to the hired contractor.</summary>
+    public string? Street { get; private set; }
+
+    public string? Building { get; private set; }
+
+    /// <summary>Optional extra address details (floor, apartment, entrance, ...).</summary>
+    public string? AddressDetails { get; private set; }
+
     public DateTime? ScheduledDateUtc { get; private set; }
+
+    /// <summary>Optional customer budget (D-056), shown to contractors when bidding.</summary>
+    public decimal? Budget { get; private set; }
+
     public IReadOnlyList<string> PhotoUrls => _photoUrls;
     public TaskItemStatus Status { get; private set; }
-    public DateTime CreatedAtUtc { get; private set; }
 
     /// <summary>Incremented on every publish; bids and timers belong to one round.</summary>
     public int BiddingRound { get; private set; }
@@ -56,6 +80,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
     public Guid? CurrentDirectOfferId { get; private set; }
 
     public Guid? JobContractId { get; private set; }
+    public DateTime? CancelledAtUtc { get; private set; }
 
     private TaskItem() { } // EF Core
 
@@ -73,8 +98,8 @@ public sealed class TaskItem : AggregateRoot<Guid>
             Id = Guid.NewGuid(),
             CustomerAccountId = customerAccountId,
             Status = TaskItemStatus.Draft,
-            CreatedAtUtc = nowUtc,
         };
+        task.MarkCreated(nowUtc);
         task.Apply(details);
         task.AddDomainEvent(new TaskDraftCreated(task.Id, customerAccountId) { OccurredOnUtc = nowUtc });
         return task;
@@ -101,7 +126,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
 
     /// <summary>
     /// Part of 1.2 SendDirectOffer (D-035): the task leaves Draft while the direct offer is open.
-    /// Only from Draft, with category, city and a future ScheduledDate. Raises no event of its own.
+    /// Only from Draft, with category, city, full address and a future ScheduledDate. Raises no event of its own.
     /// </summary>
     public ErrorOr<Success> ReserveForDirectOffer(Guid directOfferId, DateTime nowUtc)
     {
@@ -113,10 +138,14 @@ public sealed class TaskItem : AggregateRoot<Guid>
 
         Status = TaskItemStatus.OfferPending;
         CurrentDirectOfferId = directOfferId;
+        Touch(nowUtc);
         return Result.Success;
     }
 
-    /// <summary>1.10 Customer PublishTask -> TaskPublished. Only from Draft, with category, city and a future ScheduledDate.</summary>
+    /// <summary>
+    /// 1.10 Customer PublishTask -> TaskPublished.
+    /// Only from Draft, with category, city, full address and a future ScheduledDate.
+    /// </summary>
     public ErrorOr<Success> Publish(TimeSpan biddingWindow, DateTime nowUtc)
     {
         var ready = EnsureReadyToLeaveDraft(nowUtc);
@@ -193,7 +222,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
     /// Part of 1.21 System HireContractor: the task is marked Assigned (ContractorHired is raised by the JobContract).
     /// Refused if a contractor is already hired.
     /// </summary>
-    public ErrorOr<Success> MarkAssigned(Guid jobContractId)
+    public ErrorOr<Success> MarkAssigned(Guid jobContractId, DateTime nowUtc)
     {
         if (Status == TaskItemStatus.Assigned)
         {
@@ -207,6 +236,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
 
         Status = TaskItemStatus.Assigned;
         JobContractId = jobContractId;
+        Touch(nowUtc);
         return Result.Success;
     }
 
@@ -239,6 +269,30 @@ public sealed class TaskItem : AggregateRoot<Guid>
         return Result.Success;
     }
 
+    /// <summary>
+    /// CancelTaskBeforeHire (D-051, not in spec section 7) -> TaskCancelledBeforeHire, status Cancelled.
+    /// Only in Draft, OfferPending or Published. The handler ends the open direct offer and closes open bids
+    /// in the same transaction.
+    /// </summary>
+    public ErrorOr<Success> CancelBeforeHire(DateTime nowUtc)
+    {
+        if (Status is not (TaskItemStatus.Draft or TaskItemStatus.OfferPending or TaskItemStatus.Published))
+        {
+            return DomainErrors.Task.CannotCancel;
+        }
+
+        var previous = Status;
+        var openOfferId = Status == TaskItemStatus.OfferPending ? CurrentDirectOfferId : null;
+        Status = TaskItemStatus.Cancelled;
+        CancelledAtUtc = nowUtc;
+        CurrentDirectOfferId = null;
+        AddDomainEvent(new TaskCancelledBeforeHire(Id, CustomerAccountId, previous.ToString(), openOfferId)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+        return Result.Success;
+    }
+
     private bool IsBiddingOpen(int biddingRound) => Status == TaskItemStatus.Published && BiddingRound == biddingRound;
 
     private ErrorOr<Success> EnsureReadyToLeaveDraft(DateTime nowUtc)
@@ -259,6 +313,16 @@ public sealed class TaskItem : AggregateRoot<Guid>
             errors.Add(DomainErrors.Task.CityRequired);
         }
 
+        if (string.IsNullOrWhiteSpace(Street))
+        {
+            errors.Add(DomainErrors.Task.StreetRequired);
+        }
+
+        if (string.IsNullOrWhiteSpace(Building))
+        {
+            errors.Add(DomainErrors.Task.BuildingRequired);
+        }
+
         if (ScheduledDateUtc is null)
         {
             errors.Add(DomainErrors.Task.ScheduledDateRequired);
@@ -274,12 +338,18 @@ public sealed class TaskItem : AggregateRoot<Guid>
     private void Apply(TaskDetails details)
     {
         Title = details.Title.Trim();
-        Description = string.IsNullOrWhiteSpace(details.Description) ? null : details.Description.Trim();
+        Description = Clean(details.Description);
         CategoryId = details.CategoryId;
-        City = string.IsNullOrWhiteSpace(details.City) ? null : details.City.Trim();
+        City = Clean(details.City);
+        Street = Clean(details.Street);
+        Building = Clean(details.Building);
+        AddressDetails = Clean(details.AddressDetails);
         ScheduledDateUtc = details.ScheduledDateUtc;
+        Budget = details.Budget;
         _photoUrls = details.PhotoUrls.Select(u => u.Trim()).ToList();
     }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static List<Error> ValidateDetails(TaskDetails details)
     {
@@ -289,19 +359,21 @@ public sealed class TaskItem : AggregateRoot<Guid>
             errors.Add(DomainErrors.Task.TitleRequired);
         }
 
+        if (details.Budget is <= 0)
+        {
+            errors.Add(DomainErrors.Task.BudgetMustBePositive);
+        }
+
         if (details.PhotoUrls.Count > MaxPhotos)
         {
             errors.Add(DomainErrors.Task.TooManyPhotos);
         }
 
-        if (details.PhotoUrls.Any(u => !IsHttpUrl(u)))
+        if (details.PhotoUrls.Any(u => !Urls.IsHttp(u)))
         {
             errors.Add(DomainErrors.Task.InvalidPhotoUrl);
         }
 
         return errors;
     }
-
-    private static bool IsHttpUrl(string? url) =>
-        Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
 }

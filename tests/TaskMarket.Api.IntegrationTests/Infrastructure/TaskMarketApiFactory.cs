@@ -110,7 +110,7 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
     /// <summary>Registers, receives the verification email via P1, and confirms. Returns the account id.</summary>
     public async Task<Guid> RegisterAndConfirmAsync(HttpClient client, string email, string password = DefaultPassword)
     {
-        var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, password));
+        var register = await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, password));
         register.EnsureSuccessStatusCode();
         await DrainOutboxAsync();
 
@@ -130,6 +130,13 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
     }
 
     public static string NewEmail(string prefix) => $"{prefix}-{Guid.NewGuid():N}@example.test";
+
+    /// <summary>Verification documents for test contractor profiles (D-054).</summary>
+    public static readonly string[] TestDocuments = ["https://docs.example/test-id.pdf"];
+
+    /// <summary>A registration with the required names and phone (D-052, D-053).</summary>
+    public static RegisterRequest Registration(string email, string password) =>
+        new(email, password, "Test", "Customer", "+1 555 0100");
 
     /// <summary>A city no other test uses, so matching only sees this test's contractors.</summary>
     public static string NewCity() => $"City-{Guid.NewGuid():N}"[..20];
@@ -185,7 +192,7 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
         await LoginAsync(client, email);
 
         var submit = await client.PostAsJsonAsync("/api/contractor-profiles",
-            new SubmitContractorProfileRequest(prefix, "+1 555 0100", null, city, categoryIds));
+            new SubmitContractorProfileRequest(prefix, "+1 555 0100", null, city, categoryIds, TaskMarketApiFactory.TestDocuments));
         submit.EnsureSuccessStatusCode();
         var profileId = (await submit.Content.ReadFromJsonAsync<SubmitContractorProfileResponse>())!.ContractorProfileId;
 

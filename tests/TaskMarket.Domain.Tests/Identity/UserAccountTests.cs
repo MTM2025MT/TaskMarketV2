@@ -12,7 +12,7 @@ public class UserAccountTests
 
     private static UserAccount NewAccount()
     {
-        var account = UserAccount.Register(42, "customer@example.com", Now);
+        var account = UserAccount.Register(42, "customer@example.com", "Ann", "Lee", "+1 555 0123", Now).Value;
         account.ClearDomainEvents();
         return account;
     }
@@ -37,7 +37,7 @@ public class UserAccountTests
     [Fact]
     public void Given_guest_When_RegisterAccount_Then_AccountRegistered()
     {
-        var account = UserAccount.Register(42, "customer@example.com", Now);
+        var account = UserAccount.Register(42, "customer@example.com", " Ann ", " Lee ", " +1 555 0123 ", Now).Value;
 
         var evt = account.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<AccountRegistered>();
         evt.UserAccountId.ShouldBe(account.Id);
@@ -46,6 +46,34 @@ public class UserAccountTests
         evt.OccurredOnUtc.ShouldBe(Now);
         account.IsConfirmed.ShouldBeFalse();
         account.Id.ShouldNotBe(Guid.Empty);
+        account.FirstName.ShouldBe("Ann");
+        account.LastName.ShouldBe("Lee");
+        account.PhoneNumber.ShouldBe("+1 555 0123");
+        account.CreatedAtUtc.ShouldBe(Now);
+        account.UpdatedAtUtc.ShouldBe(Now);
+    }
+
+    // D-052, D-053: first name, last name and phone are required on registration.
+    [Fact]
+    public void Given_missing_names_or_phone_When_RegisterAccount_Then_validation_errors()
+    {
+        var result = UserAccount.Register(42, "customer@example.com", " ", "", " ", Now);
+
+        result.Errors.ShouldContain(DomainErrors.UserAccount.FirstNameRequired);
+        result.Errors.ShouldContain(DomainErrors.UserAccount.LastNameRequired);
+        result.Errors.ShouldContain(DomainErrors.UserAccount.PhoneNumberRequired);
+    }
+
+    // D-058: UpdatedAtUtc follows every change.
+    [Fact]
+    public void Given_account_When_it_changes_Then_UpdatedAtUtc_moves_and_CreatedAtUtc_stays()
+    {
+        var account = NewAccount();
+
+        account.SendVerificationToken(Now.AddHours(25), Now.AddHours(1));
+
+        account.CreatedAtUtc.ShouldBe(Now);
+        account.UpdatedAtUtc.ShouldBe(Now.AddHours(1));
     }
 
     // 0.2 System SendVerificationToken -> VerificationTokenSent
@@ -161,7 +189,7 @@ public class UserAccountTests
     [Fact]
     public void CreatePreconfirmed_raises_no_events()
     {
-        var account = UserAccount.CreatePreconfirmed(1, "admin@example.com", Now);
+        var account = UserAccount.CreatePreconfirmed(1, "admin@example.com", "TaskMarket", "Admin", null, Now);
 
         account.IsConfirmed.ShouldBeTrue();
         account.DomainEvents.ShouldBeEmpty();

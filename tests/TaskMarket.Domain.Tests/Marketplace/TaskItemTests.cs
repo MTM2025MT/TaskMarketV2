@@ -11,7 +11,10 @@ public class TaskItemTests
     private static readonly Guid CustomerId = Guid.NewGuid();
 
     internal static TaskDetails CompleteDetails(DateTime? scheduled = null) => new(
-        "Fix leaking tap", "Kitchen tap drips", 1, "Springfield", scheduled ?? Now.AddDays(7), ["https://img.example/1.jpg"]);
+        "Fix leaking tap", "Kitchen tap drips", 1, "Springfield", "Main Street 1", "Block B", "Floor 2",
+        scheduled ?? Now.AddDays(7), 150m, ["https://img.example/1.jpg"]);
+
+    internal static TaskDetails Empty(string title) => new(title, null, null, null, null, null, null, null, null, []);
 
     internal static TaskItem Draft(TaskDetails? details = null)
     {
@@ -52,7 +55,7 @@ public class TaskItemTests
     [Fact]
     public void Given_incomplete_details_When_CreateTaskDraft_Then_draft_is_allowed()
     {
-        var result = TaskItem.CreateDraft(CustomerId, new TaskDetails("Paint fence", null, null, null, null, []), Now);
+        var result = TaskItem.CreateDraft(CustomerId, Empty("Paint fence"), Now);
 
         result.IsError.ShouldBeFalse();
         result.Value.CategoryId.ShouldBeNull();
@@ -63,11 +66,12 @@ public class TaskItemTests
     {
         var photos = Enumerable.Range(0, TaskItem.MaxPhotos + 1).Select(i => $"ftp://x/{i}").ToList();
 
-        var result = TaskItem.CreateDraft(CustomerId, new TaskDetails(" ", null, null, null, null, photos), Now);
+        var result = TaskItem.CreateDraft(CustomerId, Empty(" ") with { PhotoUrls = photos, Budget = 0m }, Now);
 
         result.Errors.ShouldContain(DomainErrors.Task.TitleRequired);
         result.Errors.ShouldContain(DomainErrors.Task.TooManyPhotos);
         result.Errors.ShouldContain(DomainErrors.Task.InvalidPhotoUrl);
+        result.Errors.ShouldContain(DomainErrors.Task.BudgetMustBePositive);
     }
 
     // D-036 UpdateTaskDraft -> TaskDraftUpdated
@@ -114,13 +118,15 @@ public class TaskItemTests
     [Fact]
     public void Given_draft_without_category_city_or_date_When_PublishTask_Then_validation_errors()
     {
-        var task = Draft(new TaskDetails("Paint", null, null, " ", null, []));
+        var task = Draft(Empty("Paint") with { City = " " });
 
         var result = task.Publish(BiddingWindow, Now);
 
         result.Errors.ShouldContain(DomainErrors.Task.CategoryRequired);
         result.Errors.ShouldContain(DomainErrors.Task.CityRequired);
         result.Errors.ShouldContain(DomainErrors.Task.ScheduledDateRequired);
+        result.Errors.ShouldContain(DomainErrors.Task.StreetRequired);
+        result.Errors.ShouldContain(DomainErrors.Task.BuildingRequired);
         task.Status.ShouldBe(TaskItemStatus.Draft);
     }
 
@@ -157,7 +163,7 @@ public class TaskItemTests
     [Fact]
     public void Given_incomplete_draft_When_ReserveForDirectOffer_Then_validation_errors()
     {
-        var task = Draft(new TaskDetails("Paint", null, 1, "Springfield", null, []));
+        var task = Draft(CompleteDetails() with { ScheduledDateUtc = null });
 
         task.ReserveForDirectOffer(Guid.NewGuid(), Now).FirstError.ShouldBe(DomainErrors.Task.ScheduledDateRequired);
     }
@@ -246,7 +252,7 @@ public class TaskItemTests
         var task = Published();
         var contractId = Guid.NewGuid();
 
-        task.MarkAssigned(contractId).IsError.ShouldBeFalse();
+        task.MarkAssigned(contractId, Now).IsError.ShouldBeFalse();
 
         task.Status.ShouldBe(TaskItemStatus.Assigned);
         task.JobContractId.ShouldBe(contractId);
@@ -258,9 +264,9 @@ public class TaskItemTests
     {
         var offerId = Guid.NewGuid();
         var task = OfferPending(offerId);
-        task.MarkAssigned(Guid.NewGuid());
+        task.MarkAssigned(Guid.NewGuid(), Now);
 
-        task.MarkAssigned(Guid.NewGuid()).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
+        task.MarkAssigned(Guid.NewGuid(), Now).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
         task.EnsureAwaitingDirectOffer(offerId).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
         task.EnsureOpenForBidding(task.BiddingRound).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
     }
@@ -268,7 +274,7 @@ public class TaskItemTests
     [Fact]
     public void Given_draft_When_MarkAssigned_Then_NotOpenForHire()
     {
-        Draft().MarkAssigned(Guid.NewGuid()).FirstError.ShouldBe(DomainErrors.Task.NotOpenForHire);
+        Draft().MarkAssigned(Guid.NewGuid(), Now).FirstError.ShouldBe(DomainErrors.Task.NotOpenForHire);
     }
 
     // D-038: bid commands need the task Published in the bid's round.
@@ -326,7 +332,7 @@ public class TaskItemTests
 
         task.ReturnToDraft(Guid.NewGuid(), null, false, Now).IsError.ShouldBeFalse();
         task.ReturnToDraft(null, 1, false, Now).IsError.ShouldBeFalse();
-        task.MarkAssigned(Guid.NewGuid());
+        task.MarkAssigned(Guid.NewGuid(), Now);
         task.ReturnToDraft(task.CurrentDirectOfferId, null, true, Now).IsError.ShouldBeFalse();
 
         task.DomainEvents.ShouldBeEmpty();
@@ -342,5 +348,104 @@ public class TaskItemTests
 
         task.ReturnToDraft(offerId, null, hasActiveContract: true, Now).FirstError.ShouldBe(DomainErrors.Task.HasActiveContract);
         task.Status.ShouldBe(TaskItemStatus.OfferPending);
+    }
+
+    // D-055: the full address is required to leave the draft.
+    [Fact]
+    public void Given_draft_without_street_or_building_When_SendDirectOffer_Then_validation_errors()
+    {
+        var task = Draft(CompleteDetails() with { Street = " ", Building = null, AddressDetails = null });
+
+        var result = task.ReserveForDirectOffer(Guid.NewGuid(), Now);
+
+        result.Errors.ShouldContain(DomainErrors.Task.StreetRequired);
+        result.Errors.ShouldContain(DomainErrors.Task.BuildingRequired);
+    }
+
+    [Fact]
+    public void Given_details_When_CreateTaskDraft_Then_address_and_budget_are_stored_and_details_are_optional()
+    {
+        var task = Draft(CompleteDetails() with { AddressDetails = " ", Budget = null });
+
+        task.Street.ShouldBe("Main Street 1");
+        task.Building.ShouldBe("Block B");
+        task.AddressDetails.ShouldBeNull();
+        task.Budget.ShouldBeNull();
+        task.Publish(BiddingWindow, Now).IsError.ShouldBeFalse();
+    }
+
+    // D-051 CancelTaskBeforeHire -> TaskCancelledBeforeHire
+    [Fact]
+    public void Given_draft_or_published_task_When_CancelTaskBeforeHire_Then_TaskCancelledBeforeHire()
+    {
+        foreach (var task in new[] { Draft(), Published() })
+        {
+            var previous = task.Status;
+
+            task.CancelBeforeHire(Now.AddHours(1)).IsError.ShouldBeFalse();
+
+            var evt = task.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskCancelledBeforeHire>();
+            evt.PreviousStatus.ShouldBe(previous.ToString());
+            evt.EndedDirectOfferId.ShouldBeNull();
+            task.Status.ShouldBe(TaskItemStatus.Cancelled);
+            task.CancelledAtUtc.ShouldBe(Now.AddHours(1));
+        }
+    }
+
+    [Fact]
+    public void Given_offer_pending_When_CancelTaskBeforeHire_Then_event_names_the_open_offer()
+    {
+        var offerId = Guid.NewGuid();
+        var task = OfferPending(offerId);
+
+        task.CancelBeforeHire(Now);
+
+        task.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskCancelledBeforeHire>().EndedDirectOfferId.ShouldBe(offerId);
+        task.CurrentDirectOfferId.ShouldBeNull();
+    }
+
+    [Fact]
+    public void Given_assigned_bidding_closed_or_cancelled_task_When_CancelTaskBeforeHire_Then_CannotCancel()
+    {
+        var assigned = Published();
+        assigned.MarkAssigned(Guid.NewGuid(), Now);
+        var closed = Published();
+        closed.CloseBidding(1, null, Now + BiddingWindow);
+        var cancelled = Draft();
+        cancelled.CancelBeforeHire(Now);
+
+        assigned.CancelBeforeHire(Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
+        closed.CancelBeforeHire(Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
+        cancelled.CancelBeforeHire(Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
+    }
+
+    [Fact]
+    public void Given_cancelled_task_When_any_command_Then_refused_or_nothing_happens()
+    {
+        var task = Published();
+        task.CancelBeforeHire(Now);
+        task.ClearDomainEvents();
+
+        task.Publish(BiddingWindow, Now).FirstError.ShouldBe(DomainErrors.Task.NotDraft);
+        task.UpdateDraft(CompleteDetails(), Now).FirstError.ShouldBe(DomainErrors.Task.NotDraft);
+        task.EnsureOpenForBidding(1).FirstError.ShouldBe(DomainErrors.Task.NotOpenForBidding);
+        task.MarkAssigned(Guid.NewGuid(), Now).FirstError.ShouldBe(DomainErrors.Task.NotOpenForHire);
+        task.CloseBidding(1, null, Now.AddDays(5)).IsError.ShouldBeFalse();
+        task.DomainEvents.ShouldBeEmpty();
+    }
+
+    // D-058: CreatedAtUtc / UpdatedAtUtc, also for changes without an event of their own.
+    [Fact]
+    public void Given_task_When_it_changes_Then_UpdatedAtUtc_moves()
+    {
+        var task = Draft();
+        task.CreatedAtUtc.ShouldBe(Now);
+
+        task.ReserveForDirectOffer(Guid.NewGuid(), Now.AddMinutes(5));
+        task.UpdatedAtUtc.ShouldBe(Now.AddMinutes(5));
+
+        task.MarkAssigned(Guid.NewGuid(), Now.AddMinutes(9));
+        task.UpdatedAtUtc.ShouldBe(Now.AddMinutes(9));
+        task.CreatedAtUtc.ShouldBe(Now);
     }
 }

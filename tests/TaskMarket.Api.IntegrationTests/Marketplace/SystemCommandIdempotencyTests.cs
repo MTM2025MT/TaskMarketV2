@@ -107,7 +107,7 @@ public sealed class SystemCommandIdempotencyTests(TaskMarketApiFactory factory)
     private async Task<Guid> CreateDraftAsync(HttpClient customer, string city)
     {
         var response = await customer.PostAsJsonAsync("/api/tasks",
-            new TaskDraftRequest("Fix tap", null, Plumbing, city, factory.Clock.UtcNow.AddDays(7), null));
+            new TaskDraftRequest("Fix tap", null, Plumbing, city, "Main Street 1", "1", null, factory.Clock.UtcNow.AddDays(7), null, null));
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<CreateTaskDraftResponse>())!.TaskId;
     }

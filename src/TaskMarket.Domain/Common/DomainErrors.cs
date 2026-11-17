@@ -20,6 +20,15 @@ public static class DomainErrors
 
         public static readonly Error NotConfirmed =
             Error.Forbidden("UserAccount.NotConfirmed", "The account email is not confirmed.");
+
+        public static readonly Error FirstNameRequired =
+            Error.Validation("UserAccount.FirstNameRequired", "First name is required.");
+
+        public static readonly Error LastNameRequired =
+            Error.Validation("UserAccount.LastNameRequired", "Last name is required.");
+
+        public static readonly Error PhoneNumberRequired =
+            Error.Validation("UserAccount.PhoneNumberRequired", "Phone number is required.");
     }
 
     public static class ContractorProfile
@@ -57,6 +66,19 @@ public static class DomainErrors
         public static readonly Error SkillsRequired =
             Error.Validation("ContractorProfile.SkillsRequired", "At least one service category (skill) is required.");
 
+        public static readonly Error VerificationDocumentsRequired =
+            Error.Validation("ContractorProfile.VerificationDocumentsRequired", "At least one verification document is required.");
+
+        public static readonly Error TooManyVerificationDocuments =
+            Error.Validation("ContractorProfile.TooManyVerificationDocuments",
+                $"At most {TaskMarket.Domain.Identity.ContractorProfile.MaxVerificationDocuments} verification documents.");
+
+        public static readonly Error InvalidVerificationDocumentUrl =
+            Error.Validation("ContractorProfile.InvalidVerificationDocumentUrl", "Verification documents must be absolute http or https URLs.");
+
+        public static readonly Error NotActive =
+            Error.Conflict("ContractorProfile.NotActive", "Only an active contractor profile can be updated.");
+
         public static readonly Error NotAvailable =
             Error.Conflict("ContractorProfile.NotAvailable", "Only active, non-suspended contractors can be matched, receive direct offers, or bid.");
     }
@@ -92,6 +114,21 @@ public static class DomainErrors
 
         public static readonly Error CityRequired =
             Error.Validation("Task.CityRequired", "A city is required before the task can be published or offered.");
+
+        public static readonly Error StreetRequired =
+            Error.Validation("Task.StreetRequired", "The street is required before the task can be published or offered.");
+
+        public static readonly Error BuildingRequired =
+            Error.Validation("Task.BuildingRequired", "The building is required before the task can be published or offered.");
+
+        public static readonly Error BudgetMustBePositive =
+            Error.Validation("Task.BudgetMustBePositive", "The budget must be greater than 0.");
+
+        public static readonly Error CannotCancel =
+            Error.Conflict("Task.CannotCancel", "Only a task in Draft, OfferPending or Published can be cancelled before hire.");
+
+        public static readonly Error AgreementPending =
+            Error.Conflict("Task.AgreementPending", "An offer or bid was already accepted; the contractor is being hired.");
 
         public static readonly Error ScheduledDateRequired =
             Error.Validation("Task.ScheduledDateRequired", "A scheduled date is required before the task can be published or offered.");
@@ -141,6 +178,9 @@ public static class DomainErrors
 
         public static readonly Error Closed =
             Error.Conflict("Negotiation.Closed", "No action is allowed: the negotiation is accepted, declined, expired, ended, rejected or withdrawn.");
+
+        public static readonly Error NoteTooLong =
+            Error.Validation("Negotiation.NoteTooLong", $"A note can have at most {TaskMarket.Domain.Marketplace.Negotiation.MaxNoteLength} characters.");
 
         public static readonly Error CannotDealWithOwnTask =
             Error.Validation("Negotiation.CannotDealWithOwnTask", "A contractor cannot bid on, or receive an offer for, a task posted by their own account.");

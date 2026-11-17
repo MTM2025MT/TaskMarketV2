@@ -17,7 +17,11 @@ public sealed record CreateTaskDraft(
     string? Description,
     int? CategoryId,
     string? City,
+    string? Street,
+    string? Building,
+    string? AddressDetails,
     DateTime? ScheduledDateUtc,
+    decimal? Budget,
     IReadOnlyList<string> PhotoUrls) : ICommand<ErrorOr<CreateTaskDraftResult>>, ITaskDraftInput;
 
 public sealed record CreateTaskDraftResult(Guid TaskId);
@@ -30,7 +34,11 @@ public sealed record UpdateTaskDraft(
     string? Description,
     int? CategoryId,
     string? City,
+    string? Street,
+    string? Building,
+    string? AddressDetails,
     DateTime? ScheduledDateUtc,
+    decimal? Budget,
     IReadOnlyList<string> PhotoUrls) : ICommand<ErrorOr<Success>>, ITaskDraftInput;
 
 /// <summary>1.10 Customer PublishTask -> TaskPublished (triggers P5, P6).</summary>
@@ -43,7 +51,15 @@ public interface ITaskDraftInput
     string? Description { get; }
     int? CategoryId { get; }
     string? City { get; }
+    string? Street { get; }
+    string? Building { get; }
+    string? AddressDetails { get; }
+    DateTime? ScheduledDateUtc { get; }
+    decimal? Budget { get; }
     IReadOnlyList<string> PhotoUrls { get; }
+
+    TaskDetails ToDetails() =>
+        new(Title, Description, CategoryId, City, Street, Building, AddressDetails, ScheduledDateUtc, Budget, PhotoUrls);
 }
 
 public sealed class TaskDraftInputValidator : AbstractValidator<ITaskDraftInput>
@@ -53,6 +69,10 @@ public sealed class TaskDraftInputValidator : AbstractValidator<ITaskDraftInput>
         RuleFor(x => x.Title).NotEmpty().MaximumLength(200);
         RuleFor(x => x.Description).MaximumLength(4000);
         RuleFor(x => x.City).MaximumLength(100);
+        RuleFor(x => x.Street).MaximumLength(200);
+        RuleFor(x => x.Building).MaximumLength(100);
+        RuleFor(x => x.AddressDetails).MaximumLength(500);
+        RuleFor(x => x.Budget).GreaterThan(0).When(x => x.Budget is not null);
         RuleFor(x => x.PhotoUrls).NotNull().Must(p => p.Count <= TaskItem.MaxPhotos)
             .WithMessage($"At most {TaskItem.MaxPhotos} photos.");
         RuleForEach(x => x.PhotoUrls).NotEmpty().MaximumLength(2000);
@@ -110,8 +130,7 @@ public sealed class CreateTaskDraftHandler(
             return category.Errors;
         }
 
-        var details = new TaskDetails(command.Title, command.Description, command.CategoryId, command.City,
-            command.ScheduledDateUtc, command.PhotoUrls);
+        var details = ((ITaskDraftInput)command).ToDetails();
         var created = TaskItem.CreateDraft(command.CustomerAccountId, details, clock.UtcNow);
         if (created.IsError)
         {
@@ -149,8 +168,7 @@ public sealed class UpdateTaskDraftHandler(
             return category.Errors;
         }
 
-        var details = new TaskDetails(command.Title, command.Description, command.CategoryId, command.City,
-            command.ScheduledDateUtc, command.PhotoUrls);
+        var details = ((ITaskDraftInput)command).ToDetails();
         var result = task.UpdateDraft(details, clock.UtcNow);
         if (result.IsError)
         {

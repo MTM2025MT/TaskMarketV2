@@ -328,7 +328,7 @@ public sealed class MarketplaceFlowTests(TaskMarketApiFactory factory)
     public async Task Draft_can_be_updated_and_publishing_needs_category_city_and_future_date()
     {
         var (customer, _) = await factory.CreateCustomerAsync();
-        var create = await customer.PostAsJsonAsync("/api/tasks", new TaskDraftRequest("Paint fence", null, null, null, null, null));
+        var create = await customer.PostAsJsonAsync("/api/tasks", new TaskDraftRequest("Paint fence", null, null, null, null, null, null, null, null, null));
         create.StatusCode.ShouldBe(HttpStatusCode.Created);
         var taskId = (await create.Content.ReadFromJsonAsync<CreateTaskDraftResponse>())!.TaskId;
 
@@ -387,7 +387,8 @@ public sealed class MarketplaceFlowTests(TaskMarketApiFactory factory)
     private DateTime InSevenDays() => factory.Clock.UtcNow.AddDays(7);
 
     private TaskDraftRequest DraftRequest(string city) =>
-        new("Fix leaking tap", "Kitchen tap drips", Plumbing, city, InSevenDays(), ["https://img.example/tap.jpg"]);
+        new("Fix leaking tap", "Kitchen tap drips", Plumbing, city, "Main Street 1", "Block B", "Floor 2", InSevenDays(), 200m,
+            ["https://img.example/tap.jpg"]);
 
     private async Task<Guid> CreateDraftAsync(HttpClient customer, string city)
     {

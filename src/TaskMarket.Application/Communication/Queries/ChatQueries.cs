@@ -11,10 +11,13 @@ public sealed record ChatChannelDto(
     Guid TaskId,
     string TaskTitle,
     Guid CustomerAccountId,
+    string CustomerFirstName,
+    string CustomerLastName,
     Guid ContractorProfileId,
     Guid ContractorAccountId,
     string ContractorDisplayName,
     DateTime CreatedAtUtc,
+    DateTime UpdatedAtUtc,
     DateTime? LastMessageAtUtc,
     int UnreadCount);
 

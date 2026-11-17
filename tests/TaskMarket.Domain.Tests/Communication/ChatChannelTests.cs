@@ -69,6 +69,8 @@ public class ChatChannelTests
 
         channel.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<MessageRead>().ReaderAccountId.ShouldBe(ContractorId);
         message.ReadAtUtc.ShouldBe(Now.AddMinutes(1));
+        channel.CreatedAtUtc.ShouldBe(Now);
+        channel.UpdatedAtUtc.ShouldBe(Now.AddMinutes(1)); // D-058
     }
 
     [Fact]

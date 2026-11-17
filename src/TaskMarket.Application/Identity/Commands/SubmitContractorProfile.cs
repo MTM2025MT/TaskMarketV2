@@ -16,7 +16,8 @@ public sealed record SubmitContractorProfile(
     string PhoneNumber,
     string? Bio,
     string City,
-    IReadOnlyList<int> CategoryIds) : ICommand<ErrorOr<SubmitContractorProfileResult>>;
+    IReadOnlyList<int> CategoryIds,
+    IReadOnlyList<string> VerificationDocumentUrls) : ICommand<ErrorOr<SubmitContractorProfileResult>>;
 
 public sealed record SubmitContractorProfileResult(Guid ContractorProfileId);
 
@@ -30,6 +31,10 @@ public sealed class SubmitContractorProfileValidator : AbstractValidator<SubmitC
         RuleFor(x => x.Bio).MaximumLength(1000);
         RuleFor(x => x.City).NotEmpty().MaximumLength(100);
         RuleFor(x => x.CategoryIds).NotEmpty().Must(ids => ids.Count <= 20).WithMessage("At most 20 categories.");
+        RuleFor(x => x.VerificationDocumentUrls).NotEmpty()
+            .Must(d => d.Count <= ContractorProfile.MaxVerificationDocuments)
+            .WithMessage($"At most {ContractorProfile.MaxVerificationDocuments} verification documents.");
+        RuleForEach(x => x.VerificationDocumentUrls).NotEmpty().MaximumLength(2000);
     }
 }
 
@@ -64,7 +69,8 @@ public sealed class SubmitContractorProfileHandler(
         if (existing is not null)
         {
             var resubmitted = existing.Resubmit(
-                command.DisplayName, command.PhoneNumber, command.Bio, command.City, command.CategoryIds, now);
+                command.DisplayName, command.PhoneNumber, command.Bio, command.City, command.CategoryIds,
+                command.VerificationDocumentUrls, now);
             if (resubmitted.IsError)
             {
                 return resubmitted.Errors;
@@ -75,7 +81,8 @@ public sealed class SubmitContractorProfileHandler(
         }
 
         var submitted = ContractorProfile.Submit(
-            account.Id, command.DisplayName, command.PhoneNumber, command.Bio, command.City, command.CategoryIds, now);
+            account.Id, command.DisplayName, command.PhoneNumber, command.Bio, command.City, command.CategoryIds,
+                command.VerificationDocumentUrls, now);
         if (submitted.IsError)
         {
             return submitted.Errors;

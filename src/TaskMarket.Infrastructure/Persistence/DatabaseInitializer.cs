@@ -76,7 +76,7 @@ public static class DatabaseInitializer
         if (!await dbContext.UserAccounts.AnyAsync(a => a.IdentityUserId == admin.Id, cancellationToken))
         {
             var clock = provider.GetRequiredService<IClock>();
-            dbContext.UserAccounts.Add(UserAccount.CreatePreconfirmed(admin.Id, adminEmail, clock.UtcNow));
+            dbContext.UserAccounts.Add(UserAccount.CreatePreconfirmed(admin.Id, adminEmail, "TaskMarket", "Admin", null, clock.UtcNow));
             await dbContext.SaveChangesAsync(cancellationToken);
         }
     }

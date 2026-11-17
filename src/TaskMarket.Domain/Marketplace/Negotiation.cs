@@ -19,14 +19,19 @@ public sealed class NegotiationRound
     public DateTime SentAtUtc { get; private set; }
     public bool IsRejected { get; private set; }
 
+    /// <summary>Optional note from the sender (D-059), at most <see cref="Negotiation.MaxNoteLength"/> characters.</summary>
+    public string? Note { get; private set; }
+
     private NegotiationRound() { } // EF Core
 
-    internal NegotiationRound(int number, NegotiationSide side, decimal price, DateTime proposedDateUtc, DateTime sentAtUtc)
+    internal NegotiationRound(
+        int number, NegotiationSide side, decimal price, DateTime proposedDateUtc, string? note, DateTime sentAtUtc)
     {
         Number = number;
         Side = side;
         Price = price;
         ProposedDateUtc = proposedDateUtc;
+        Note = note;
         SentAtUtc = sentAtUtc;
     }
 
@@ -40,6 +45,9 @@ public sealed class NegotiationRound
 /// </summary>
 public abstract class Negotiation : AggregateRoot<Guid>
 {
+    /// <summary>D-059.</summary>
+    public const int MaxNoteLength = 500;
+
     private readonly List<NegotiationRound> _rounds = [];
 
     public Guid TaskId { get; private set; }
@@ -52,8 +60,10 @@ public abstract class Negotiation : AggregateRoot<Guid>
 
     public DateTime ProposedDateUtc { get; private set; }
     public NegotiationSide LastOfferBy { get; private set; }
-    public DateTime CreatedAtUtc { get; private set; }
-    public DateTime UpdatedAtUtc { get; private set; }
+
+    /// <summary>Note of the latest offer.</summary>
+    public string? Note { get; private set; }
+
     public IReadOnlyList<NegotiationRound> Rounds => _rounds;
 
     /// <summary>Accepted, Declined, Expired, NegotiationEnded, Rejected or Withdrawn.</summary>
@@ -70,9 +80,9 @@ public abstract class Negotiation : AggregateRoot<Guid>
         : null;
 
     protected static List<Error> ValidateOpening(
-        Guid customerAccountId, Guid contractorAccountId, decimal price, DateTime proposedDateUtc, DateTime nowUtc)
+        Guid customerAccountId, Guid contractorAccountId, decimal price, DateTime proposedDateUtc, string? note, DateTime nowUtc)
     {
-        var errors = ValidateTerms(price, proposedDateUtc, nowUtc);
+        var errors = ValidateTerms(price, proposedDateUtc, note, nowUtc);
         if (customerAccountId == contractorAccountId)
         {
             errors.Add(DomainErrors.Negotiation.CannotDealWithOwnTask);
@@ -89,6 +99,7 @@ public abstract class Negotiation : AggregateRoot<Guid>
         NegotiationSide openedBy,
         decimal price,
         DateTime proposedDateUtc,
+        string? note,
         DateTime nowUtc)
     {
         Id = Guid.NewGuid();
@@ -96,19 +107,20 @@ public abstract class Negotiation : AggregateRoot<Guid>
         CustomerAccountId = customerAccountId;
         ContractorProfileId = contractorProfileId;
         ContractorAccountId = contractorAccountId;
-        CreatedAtUtc = nowUtc;
-        AddRound(openedBy, price, proposedDateUtc, nowUtc);
+        MarkCreated(nowUtc);
+        AddRound(openedBy, price, proposedDateUtc, note, nowUtc);
     }
 
     /// <summary>Checks and records a counter offer from <paramref name="side"/>.</summary>
-    protected ErrorOr<Success> AddCounter(NegotiationSide side, decimal price, DateTime proposedDateUtc, DateTime nowUtc)
+    protected ErrorOr<Success> AddCounter(
+        NegotiationSide side, decimal price, DateTime proposedDateUtc, string? note, DateTime nowUtc)
     {
         if (IsClosed)
         {
             return DomainErrors.Negotiation.Closed;
         }
 
-        var errors = ValidateTerms(price, proposedDateUtc, nowUtc);
+        var errors = ValidateTerms(price, proposedDateUtc, note, nowUtc);
         if (errors.Count > 0)
         {
             return errors;
@@ -119,7 +131,7 @@ public abstract class Negotiation : AggregateRoot<Guid>
             return DomainErrors.Negotiation.MustImprovePrice;
         }
 
-        AddRound(side, price, proposedDateUtc, nowUtc);
+        AddRound(side, price, proposedDateUtc, note, nowUtc);
         return Result.Success;
     }
 
@@ -156,27 +168,32 @@ public abstract class Negotiation : AggregateRoot<Guid>
     protected void RejectLastRound(DateTime nowUtc)
     {
         LastRound.MarkRejected();
-        UpdatedAtUtc = nowUtc;
+        Touch(nowUtc);
     }
 
-    protected void Touch(DateTime nowUtc) => UpdatedAtUtc = nowUtc;
-
-    private void AddRound(NegotiationSide side, decimal price, DateTime proposedDateUtc, DateTime nowUtc)
+    private void AddRound(NegotiationSide side, decimal price, DateTime proposedDateUtc, string? note, DateTime nowUtc)
     {
-        _rounds.Add(new NegotiationRound(_rounds.Count + 1, side, price, proposedDateUtc, nowUtc));
+        var cleanNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        _rounds.Add(new NegotiationRound(_rounds.Count + 1, side, price, proposedDateUtc, cleanNote, nowUtc));
         Price = price;
         ProposedDateUtc = proposedDateUtc;
         LastOfferBy = side;
-        UpdatedAtUtc = nowUtc;
+        Note = cleanNote;
+        Touch(nowUtc);
     }
 
     /// <summary>Contractor must lower the price, customer must raise it.</summary>
     private static bool Improves(NegotiationSide side, decimal newPrice, decimal lastPrice) =>
         side == NegotiationSide.Contractor ? newPrice < lastPrice : newPrice > lastPrice;
 
-    private static List<Error> ValidateTerms(decimal price, DateTime proposedDateUtc, DateTime nowUtc)
+    private static List<Error> ValidateTerms(decimal price, DateTime proposedDateUtc, string? note, DateTime nowUtc)
     {
         var errors = new List<Error>();
+        if (note is not null && note.Trim().Length > MaxNoteLength)
+        {
+            errors.Add(DomainErrors.Negotiation.NoteTooLong);
+        }
+
         if (price <= 0)
         {
             errors.Add(DomainErrors.Negotiation.PriceMustBePositive);

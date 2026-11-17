@@ -18,7 +18,7 @@ public class BidTests
 
     private static Bid Submitted(decimal price = 200m)
     {
-        var bid = Bid.Submit(TaskId, 1, CustomerId, ProfileId, ContractorId, price, Proposed, Now).Value;
+        var bid = Bid.Submit(TaskId, 1, CustomerId, ProfileId, ContractorId, price, Proposed, null, Now).Value;
         bid.ClearDomainEvents();
         return bid;
     }
@@ -27,7 +27,7 @@ public class BidTests
     private static Bid CounteredByCustomer()
     {
         var bid = Submitted();
-        bid.SubmitCounter(Customer, 150m, Proposed, Now);
+        bid.SubmitCounter(Customer, 150m, Proposed, null, Now);
         bid.ClearDomainEvents();
         return bid;
     }
@@ -36,7 +36,7 @@ public class BidTests
     [Fact]
     public void Given_valid_terms_When_SubmitBid_Then_BidSubmitted()
     {
-        var bid = Bid.Submit(TaskId, 2, CustomerId, ProfileId, ContractorId, 200m, Proposed, Now).Value;
+        var bid = Bid.Submit(TaskId, 2, CustomerId, ProfileId, ContractorId, 200m, Proposed, null, Now).Value;
 
         var evt = bid.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<BidSubmitted>();
         evt.BidId.ShouldBe(bid.Id);
@@ -49,7 +49,7 @@ public class BidTests
     [Fact]
     public void Given_bad_terms_or_own_task_When_SubmitBid_Then_validation_errors()
     {
-        var result = Bid.Submit(TaskId, 1, CustomerId, ProfileId, CustomerId, 0m, Now, Now);
+        var result = Bid.Submit(TaskId, 1, CustomerId, ProfileId, CustomerId, 0m, Now, null, Now);
 
         result.Errors.ShouldContain(DomainErrors.Negotiation.PriceMustBePositive);
         result.Errors.ShouldContain(DomainErrors.Negotiation.ProposedDateMustBeInFuture);
@@ -74,7 +74,7 @@ public class BidTests
     {
         var bid = Submitted();
 
-        bid.SubmitCounter(Customer, 150m, Proposed, Now).IsError.ShouldBeFalse();
+        bid.SubmitCounter(Customer, 150m, Proposed, null, Now).IsError.ShouldBeFalse();
 
         var evt = bid.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<CounterBidSubmitted>();
         evt.By.ShouldBe(Customer);
@@ -87,8 +87,8 @@ public class BidTests
     {
         var bid = Submitted(200m);
 
-        bid.SubmitCounter(Contractor, 200m, Proposed, Now).FirstError.ShouldBe(DomainErrors.Negotiation.MustImprovePrice);
-        bid.SubmitCounter(Contractor, 190m, Proposed, Now).IsError.ShouldBeFalse();
+        bid.SubmitCounter(Contractor, 200m, Proposed, null, Now).FirstError.ShouldBe(DomainErrors.Negotiation.MustImprovePrice);
+        bid.SubmitCounter(Contractor, 190m, Proposed, null, Now).IsError.ShouldBeFalse();
     }
 
     [Fact]
@@ -96,8 +96,8 @@ public class BidTests
     {
         var bid = CounteredByCustomer(); // customer 150
 
-        bid.SubmitCounter(Customer, 140m, Proposed, Now).FirstError.ShouldBe(DomainErrors.Negotiation.MustImprovePrice);
-        bid.SubmitCounter(Customer, 160m, Proposed, Now).IsError.ShouldBeFalse();
+        bid.SubmitCounter(Customer, 140m, Proposed, null, Now).FirstError.ShouldBe(DomainErrors.Negotiation.MustImprovePrice);
+        bid.SubmitCounter(Customer, 160m, Proposed, null, Now).IsError.ShouldBeFalse();
     }
 
     // 1.15 AcceptCounterBid -> CounterBidAccepted
@@ -210,10 +210,28 @@ public class BidTests
 
         bid.Accept(Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         bid.Withdraw(Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
-        bid.SubmitCounter(Customer, 500m, Proposed, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
+        bid.SubmitCounter(Customer, 500m, Proposed, null, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         bid.AcceptCounter(Customer, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         bid.RejectCounter(Customer, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         bid.EndNegotiation(Customer, Now).FirstError.ShouldBe(DomainErrors.Negotiation.Closed);
         bid.DomainEvents.ShouldBeEmpty();
+    }
+
+    // D-059: optional note on the bid and on counter bids.
+    [Fact]
+    public void Given_notes_When_bidding_and_countering_Then_each_round_keeps_its_note()
+    {
+        var bid = Bid.Submit(TaskId, 1, CustomerId, ProfileId, ContractorId, 200m, Proposed, "Can start early", Now).Value;
+        bid.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<BidSubmitted>().Note.ShouldBe("Can start early");
+        bid.ClearDomainEvents();
+
+        bid.SubmitCounter(Customer, 150m, Proposed, "Budget is tight", Now.AddHours(1));
+
+        bid.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<CounterBidSubmitted>().Note.ShouldBe("Budget is tight");
+        bid.Rounds.Select(r => r.Note).ShouldBe(["Can start early", "Budget is tight"]);
+        bid.CreatedAtUtc.ShouldBe(Now);
+        bid.UpdatedAtUtc.ShouldBe(Now.AddHours(1));
+        Bid.Submit(TaskId, 1, CustomerId, ProfileId, ContractorId, 200m, Proposed, new string('x', 501), Now)
+            .FirstError.ShouldBe(DomainErrors.Negotiation.NoteTooLong);
     }
 }

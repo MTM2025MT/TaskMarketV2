@@ -11,7 +11,8 @@ public sealed record BidSubmitted(
     Guid ContractorProfileId,
     Guid ContractorAccountId,
     decimal Price,
-    DateTime ProposedDateUtc) : DomainEvent;
+    DateTime ProposedDateUtc,
+    string? Note) : DomainEvent;
 
 /// <summary>1.13 WithdrawBid.</summary>
 public sealed record BidWithdrawn(Guid BidId, Guid TaskId) : DomainEvent;
@@ -22,7 +23,8 @@ public sealed record CounterBidSubmitted(
     Guid TaskId,
     NegotiationSide By,
     decimal Price,
-    DateTime ProposedDateUtc) : DomainEvent;
+    DateTime ProposedDateUtc,
+    string? Note) : DomainEvent;
 
 /// <summary>1.15 AcceptCounterBid (triggers P7, P8). Carries the agreed terms.</summary>
 public sealed record CounterBidAccepted(

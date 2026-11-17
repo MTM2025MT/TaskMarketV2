@@ -36,9 +36,10 @@ public sealed class DirectOffer : Negotiation
         Guid contractorAccountId,
         decimal price,
         DateTime proposedDateUtc,
+        string? note,
         DateTime nowUtc)
     {
-        var errors = ValidateOpening(customerAccountId, contractorAccountId, price, proposedDateUtc, nowUtc);
+        var errors = ValidateOpening(customerAccountId, contractorAccountId, price, proposedDateUtc, note, nowUtc);
         if (errors.Count > 0)
         {
             return errors;
@@ -46,9 +47,9 @@ public sealed class DirectOffer : Negotiation
 
         var offer = new DirectOffer { Status = DirectOfferStatus.Sent };
         offer.Open(taskId, customerAccountId, contractorProfileId, contractorAccountId, NegotiationSide.Customer,
-            price, proposedDateUtc, nowUtc);
+            price, proposedDateUtc, note, nowUtc);
         offer.AddDomainEvent(new DirectOfferSent(offer.Id, taskId, customerAccountId, contractorProfileId,
-            contractorAccountId, price, proposedDateUtc)
+            contractorAccountId, price, proposedDateUtc, offer.Note)
         { OccurredOnUtc = nowUtc });
         return offer;
     }
@@ -103,9 +104,10 @@ public sealed class DirectOffer : Negotiation
     }
 
     /// <summary>1.6 Customer or Contractor SubmitCounterOffer -> CounterOfferSubmitted.</summary>
-    public ErrorOr<Success> SubmitCounter(NegotiationSide side, decimal price, DateTime proposedDateUtc, DateTime nowUtc)
+    public ErrorOr<Success> SubmitCounter(
+        NegotiationSide side, decimal price, DateTime proposedDateUtc, string? note, DateTime nowUtc)
     {
-        var added = AddCounter(side, price, proposedDateUtc, nowUtc);
+        var added = AddCounter(side, price, proposedDateUtc, note, nowUtc);
         if (added.IsError)
         {
             return added.Errors;
@@ -113,7 +115,7 @@ public sealed class DirectOffer : Negotiation
 
         Status = DirectOfferStatus.Countered;
         MarkRespondedIfContractor(side, nowUtc);
-        AddDomainEvent(new CounterOfferSubmitted(Id, TaskId, side, price, proposedDateUtc) { OccurredOnUtc = nowUtc });
+        AddDomainEvent(new CounterOfferSubmitted(Id, TaskId, side, price, proposedDateUtc, Note) { OccurredOnUtc = nowUtc });
         return Result.Success;
     }
 

@@ -18,7 +18,12 @@ public sealed record ContractorProfileDto(
     DateTime? VerifiedAtUtc,
     string? RejectionReason,
     DateTime? ActivatedAtUtc,
-    bool IsAvailableForMatching);
+    bool IsAvailableForMatching,
+    string City,
+    IReadOnlyList<int> CategoryIds,
+    IReadOnlyList<string> VerificationDocumentUrls,
+    DateTime CreatedAtUtc,
+    DateTime UpdatedAtUtc);
 
 /// <summary>Read side for contractor profiles, implemented in Infrastructure (no tracking, DTO projection).</summary>
 public interface IContractorProfileReadService

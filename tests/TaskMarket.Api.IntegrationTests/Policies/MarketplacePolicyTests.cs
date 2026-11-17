@@ -28,7 +28,7 @@ public class MarketplacePolicyTests
     private static readonly IOptions<MarketplaceOptions> Options =
         Microsoft.Extensions.Options.Options.Create(new MarketplaceOptions { OfferResponseTimeout = TimeSpan.FromHours(24) });
 
-    private static DirectOfferSent OfferSent => new(OfferId, TaskId, CustomerId, ProfileId, ContractorId, 100m, Proposed)
+    private static DirectOfferSent OfferSent => new(OfferId, TaskId, CustomerId, ProfileId, ContractorId, 100m, Proposed, null)
     {
         OccurredOnUtc = Now,
     };
@@ -40,7 +40,7 @@ public class MarketplacePolicyTests
         var policy = new OpenChatChannelPolicy(sender);
 
         await policy.Handle(OfferSent, CancellationToken.None);
-        await policy.Handle(new BidSubmitted(BidId, TaskId, 1, CustomerId, ProfileId, ContractorId, 90m, Proposed), CancellationToken.None);
+        await policy.Handle(new BidSubmitted(BidId, TaskId, 1, CustomerId, ProfileId, ContractorId, 90m, Proposed, "note"), CancellationToken.None);
 
         var expected = new OpenChatChannel(TaskId, CustomerId, ProfileId, ContractorId);
         sender.Sent.ShouldBe([expected, expected]);

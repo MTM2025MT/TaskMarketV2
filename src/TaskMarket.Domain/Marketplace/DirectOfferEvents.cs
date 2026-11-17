@@ -10,7 +10,8 @@ public sealed record DirectOfferSent(
     Guid ContractorProfileId,
     Guid ContractorAccountId,
     decimal Price,
-    DateTime ProposedDateUtc) : DomainEvent;
+    DateTime ProposedDateUtc,
+    string? Note) : DomainEvent;
 
 /// <summary>1.3 AcceptDirectOffer (triggers P7). Carries the agreed terms.</summary>
 public sealed record DirectOfferAccepted(
@@ -34,7 +35,8 @@ public sealed record CounterOfferSubmitted(
     Guid TaskId,
     NegotiationSide By,
     decimal Price,
-    DateTime ProposedDateUtc) : DomainEvent;
+    DateTime ProposedDateUtc,
+    string? Note) : DomainEvent;
 
 /// <summary>1.7 AcceptCounterOffer (triggers P7). Carries the agreed terms.</summary>
 public sealed record CounterOfferAccepted(

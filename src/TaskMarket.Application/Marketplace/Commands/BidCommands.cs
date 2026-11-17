@@ -10,7 +10,8 @@ using TaskMarket.Domain.Marketplace;
 namespace TaskMarket.Application.Marketplace.Commands;
 
 /// <summary>1.12 Contractor SubmitBid -> BidSubmitted (triggers P3).</summary>
-public sealed record SubmitBid(Guid ContractorAccountId, Guid TaskId, decimal Price, DateTime ProposedDateUtc)
+public sealed record SubmitBid(
+    Guid ContractorAccountId, Guid TaskId, decimal Price, DateTime ProposedDateUtc, string? Note = null)
     : ICommand<ErrorOr<SubmitBidResult>>;
 
 public sealed record SubmitBidResult(Guid BidId);
@@ -19,7 +20,8 @@ public sealed record SubmitBidResult(Guid BidId);
 public sealed record WithdrawBid(Guid ActorAccountId, Guid BidId) : ICommand<ErrorOr<Success>>;
 
 /// <summary>1.14 Customer or Contractor SubmitCounterBid -> CounterBidSubmitted.</summary>
-public sealed record SubmitCounterBid(Guid ActorAccountId, Guid BidId, decimal Price, DateTime ProposedDateUtc)
+public sealed record SubmitCounterBid(
+    Guid ActorAccountId, Guid BidId, decimal Price, DateTime ProposedDateUtc, string? Note = null)
     : ICommand<ErrorOr<Success>>;
 
 /// <summary>1.15 AcceptCounterBid (the side that did not send the last offer) -> CounterBidAccepted (triggers P7, P8).</summary>
@@ -40,6 +42,7 @@ public sealed class SubmitBidValidator : AbstractValidator<SubmitBid>
     {
         RuleFor(x => x.ContractorAccountId).NotEmpty();
         RuleFor(x => x.TaskId).NotEmpty();
+        RuleFor(x => x.Note).MaximumLength(Negotiation.MaxNoteLength);
     }
 }
 
@@ -49,6 +52,7 @@ public sealed class SubmitCounterBidValidator : AbstractValidator<SubmitCounterB
     {
         RuleFor(x => x.ActorAccountId).NotEmpty();
         RuleFor(x => x.BidId).NotEmpty();
+        RuleFor(x => x.Note).MaximumLength(Negotiation.MaxNoteLength);
     }
 }
 
@@ -90,7 +94,7 @@ public sealed class SubmitBidHandler(
         }
 
         var submitted = Bid.Submit(task.Id, task.BiddingRound, task.CustomerAccountId, profile.Id, profile.UserAccountId,
-            command.Price, command.ProposedDateUtc, clock.UtcNow);
+            command.Price, command.ProposedDateUtc, command.Note, clock.UtcNow);
         if (submitted.IsError)
         {
             return submitted.Errors;
@@ -180,7 +184,7 @@ public sealed class SubmitCounterBidHandler(IBidRepository bids, ITaskRepository
     protected override Guid BidIdOf(SubmitCounterBid command) => command.BidId;
 
     protected override ErrorOr<Success> Act(SubmitCounterBid command, Bid bid, NegotiationSide side, DateTime nowUtc) =>
-        bid.SubmitCounter(side, command.Price, command.ProposedDateUtc, nowUtc);
+        bid.SubmitCounter(side, command.Price, command.ProposedDateUtc, command.Note, nowUtc);
 }
 
 public sealed class AcceptCounterBidHandler(IBidRepository bids, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)

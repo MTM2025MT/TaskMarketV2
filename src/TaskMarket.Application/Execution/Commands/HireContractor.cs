@@ -49,7 +49,7 @@ public sealed class HireContractorHandler(
             return hired.Errors;
         }
 
-        var assigned = task.MarkAssigned(hired.Value.Id);
+        var assigned = task.MarkAssigned(hired.Value.Id, clock.UtcNow);
         if (assigned.IsError)
         {
             return assigned.Errors;

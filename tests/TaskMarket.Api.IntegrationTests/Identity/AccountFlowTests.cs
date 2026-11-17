@@ -19,7 +19,7 @@ public sealed class AccountFlowTests(TaskMarketApiFactory factory) : IDisposable
         var email = TaskMarketApiFactory.NewEmail("customer");
 
         // 0.1 Register
-        var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, TaskMarketApiFactory.DefaultPassword));
+        var register = await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, TaskMarketApiFactory.DefaultPassword));
         register.StatusCode.ShouldBe(HttpStatusCode.Created);
         var accountId = (await register.Content.ReadFromJsonAsync<RegisterResponse>())!.UserAccountId;
 
@@ -83,7 +83,7 @@ public sealed class AccountFlowTests(TaskMarketApiFactory factory) : IDisposable
     {
         var client = factory.CreateHttpsClient();
         var email = TaskMarketApiFactory.NewEmail("late");
-        await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, TaskMarketApiFactory.DefaultPassword));
+        await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, TaskMarketApiFactory.DefaultPassword));
         await factory.DrainOutboxAsync();
         var (accountId, token) = factory.Emails.LastVerificationLink(email);
 
@@ -118,7 +118,7 @@ public sealed class AccountFlowTests(TaskMarketApiFactory factory) : IDisposable
     {
         var client = factory.CreateHttpsClient();
         var email = TaskMarketApiFactory.NewEmail("wrong");
-        await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, TaskMarketApiFactory.DefaultPassword));
+        await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, TaskMarketApiFactory.DefaultPassword));
         await factory.DrainOutboxAsync();
         var (accountId, _) = factory.Emails.LastVerificationLink(email);
 
@@ -150,13 +150,13 @@ public sealed class AccountFlowTests(TaskMarketApiFactory factory) : IDisposable
     {
         var client = factory.CreateHttpsClient();
 
-        var invalid = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest("not-an-email", "short"));
+        var invalid = await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration("not-an-email", "short"));
         invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
 
         var email = TaskMarketApiFactory.NewEmail("dup");
-        (await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, TaskMarketApiFactory.DefaultPassword)))
+        (await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, TaskMarketApiFactory.DefaultPassword)))
             .StatusCode.ShouldBe(HttpStatusCode.Created);
-        (await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email.ToUpperInvariant(), TaskMarketApiFactory.DefaultPassword)))
+        (await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email.ToUpperInvariant(), TaskMarketApiFactory.DefaultPassword)))
             .StatusCode.ShouldBe(HttpStatusCode.Conflict);
     }
 

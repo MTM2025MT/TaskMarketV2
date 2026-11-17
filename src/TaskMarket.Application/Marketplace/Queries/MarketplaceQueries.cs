@@ -8,6 +8,10 @@ namespace TaskMarket.Application.Marketplace.Queries;
 
 public sealed record CategoryDto(int Id, string Name);
 
+/// <summary>
+/// A task. <see cref="Private"/> (full address and customer contact) is filled only for the customer who owns the task
+/// and, after hire, for the hired contractor (D-053, D-055); everyone else sees the city only.
+/// </summary>
 public sealed record TaskDto(
     Guid Id,
     Guid CustomerAccountId,
@@ -17,15 +21,30 @@ public sealed record TaskDto(
     string? CategoryName,
     string? City,
     DateTime? ScheduledDateUtc,
+    decimal? Budget,
     IReadOnlyList<string> PhotoUrls,
     string Status,
     int BiddingRound,
     DateTime? BiddingEndsAtUtc,
+    Guid? JobContractId,
+    DateTime? CancelledAtUtc,
     DateTime CreatedAtUtc,
-    Guid? JobContractId);
+    DateTime UpdatedAtUtc,
+    TaskPrivateDetailsDto? Private)
+{
+    public TaskDto WithoutPrivateDetails() => this with { Private = null };
+}
+
+public sealed record TaskPrivateDetailsDto(
+    string? Street,
+    string? Building,
+    string? AddressDetails,
+    string CustomerFirstName,
+    string CustomerLastName,
+    string? CustomerPhoneNumber);
 
 public sealed record NegotiationRoundDto(
-    int Number, string Side, decimal Price, DateTime ProposedDateUtc, DateTime SentAtUtc, bool IsRejected);
+    int Number, string Side, decimal Price, DateTime ProposedDateUtc, string? Note, DateTime SentAtUtc, bool IsRejected);
 
 /// <summary>A direct offer (Kind = "DirectOffer") or a bid (Kind = "Bid") with its negotiation history.</summary>
 public sealed record NegotiationDto(
@@ -35,10 +54,13 @@ public sealed record NegotiationDto(
     string TaskTitle,
     string Status,
     Guid CustomerAccountId,
+    string CustomerFirstName,
+    string CustomerLastName,
     Guid ContractorProfileId,
     string ContractorDisplayName,
     decimal Price,
     DateTime ProposedDateUtc,
+    string? Note,
     string LastOfferBy,
     int? BiddingRound,
     DateTime CreatedAtUtc,
@@ -67,7 +89,11 @@ public sealed record ContractorPublicProfileDto(
 public interface IMarketplaceReadService
 {
     Task<IReadOnlyList<CategoryDto>> GetCategoriesAsync(CancellationToken cancellationToken);
+    /// <summary>The task with its private details filled; callers decide who may see them.</summary>
     Task<TaskDto?> GetTaskAsync(Guid taskId, CancellationToken cancellationToken);
+
+    /// <summary>The account of the contractor hired for the task, if any.</summary>
+    Task<Guid?> GetHiredContractorAccountIdAsync(Guid taskId, CancellationToken cancellationToken);
 
     /// <summary>True if the account is the contractor of a direct offer, bid or contract on the task.</summary>
     Task<bool> IsContractorOnTaskAsync(Guid taskId, Guid accountId, CancellationToken cancellationToken);
@@ -126,10 +152,20 @@ public sealed class GetTaskHandler(IMarketplaceReadService readService) : IQuery
             return DomainErrors.Task.NotFound;
         }
 
-        var visible = task.CustomerAccountId == query.ActorAccountId
-            || task.Status == nameof(Domain.Marketplace.TaskItemStatus.Published)
+        if (task.CustomerAccountId == query.ActorAccountId)
+        {
+            return task;
+        }
+
+        // D-055 / D-053: the full address and the customer's phone only for the hired contractor.
+        if (await readService.GetHiredContractorAccountIdAsync(task.Id, cancellationToken) == query.ActorAccountId)
+        {
+            return task;
+        }
+
+        var visible = task.Status == nameof(Domain.Marketplace.TaskItemStatus.Published)
             || await readService.IsContractorOnTaskAsync(task.Id, query.ActorAccountId, cancellationToken);
-        return visible ? task : DomainErrors.Task.NotVisible;
+        return visible ? task.WithoutPrivateDetails() : DomainErrors.Task.NotVisible;
     }
 }
 

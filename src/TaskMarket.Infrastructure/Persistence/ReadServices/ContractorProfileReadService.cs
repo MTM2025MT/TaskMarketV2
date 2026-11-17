@@ -14,7 +14,7 @@ internal sealed class ContractorProfileReadService(AppDbContext dbContext) : ICo
         Expression<Func<ContractorProfile, bool>> awaiting = p => p.Status == ContractorProfileStatus.Submitted;
 
         var total = await dbContext.ContractorProfiles.CountAsync(awaiting, cancellationToken);
-        var rows = await Rows(awaiting, q => q.OrderBy(p => p.SubmittedAtUtc).Skip((page - 1) * pageSize).Take(pageSize))
+        var rows = await Rows(awaiting, q => q.OrderByDescending(p => p.CreatedAtUtc).Skip((page - 1) * pageSize).Take(pageSize))
             .ToListAsync(cancellationToken);
 
         return new PagedResult<ContractorProfileDto>(rows.ConvertAll(ToDto), page, pageSize, total);
@@ -41,16 +41,19 @@ internal sealed class ContractorProfileReadService(AppDbContext dbContext) : ICo
                join a in dbContext.UserAccounts.AsNoTracking() on p.UserAccountId equals a.Id
                select new Row(
                    p.Id, p.UserAccountId, a.Email, p.DisplayName, p.PhoneNumber, p.Bio, p.Status,
-                   p.SubmittedAtUtc, p.VerifiedAtUtc, p.RejectionReason, p.ActivatedAtUtc, p.IsSuspended);
+                   p.SubmittedAtUtc, p.VerifiedAtUtc, p.RejectionReason, p.ActivatedAtUtc, p.IsSuspended,
+                   p.City, p.CategoryIds, p.VerificationDocumentUrls, p.CreatedAtUtc, p.UpdatedAtUtc);
     }
 
     private static ContractorProfileDto ToDto(Row r) => new(
         r.Id, r.UserAccountId, r.Email, r.DisplayName, r.PhoneNumber, r.Bio, r.Status.ToString(),
         r.SubmittedAtUtc, r.VerifiedAtUtc, r.RejectionReason, r.ActivatedAtUtc,
-        r.Status == ContractorProfileStatus.Active && !r.IsSuspended);
+        r.Status == ContractorProfileStatus.Active && !r.IsSuspended,
+        r.City, r.CategoryIds.ToList(), r.VerificationDocumentUrls.ToList(), r.CreatedAtUtc, r.UpdatedAtUtc);
 
     private sealed record Row(
         Guid Id, Guid UserAccountId, string Email, string DisplayName, string PhoneNumber, string? Bio,
         ContractorProfileStatus Status, DateTime SubmittedAtUtc, DateTime? VerifiedAtUtc, string? RejectionReason,
-        DateTime? ActivatedAtUtc, bool IsSuspended);
+        DateTime? ActivatedAtUtc, bool IsSuspended, string City, IReadOnlyList<int> CategoryIds,
+        IReadOnlyList<string> VerificationDocumentUrls, DateTime CreatedAtUtc, DateTime UpdatedAtUtc);
 }

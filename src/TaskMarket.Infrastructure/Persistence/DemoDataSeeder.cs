@@ -53,16 +53,18 @@ internal static class DemoDataSeeder
         var customers = new List<UserAccount>();
         for (var i = 1; i <= 5; i++)
         {
-            customers.Add(await CreateAccountAsync(userManager, dbContext, $"customer{i}@{EmailDomain}", password, [Roles.Customer], now));
+            customers.Add(await CreateAccountAsync(
+                userManager, dbContext, faker, $"customer{i}@{EmailDomain}", password, [Roles.Customer], now));
         }
 
         for (var i = 1; i <= 8; i++)
         {
             var account = await CreateAccountAsync(
-                userManager, dbContext, $"contractor{i}@{EmailDomain}", password, [Roles.Customer, Roles.Contractor], now);
+                userManager, dbContext, faker, $"contractor{i}@{EmailDomain}", password, [Roles.Customer, Roles.Contractor], now);
             var skills = faker.PickRandom(categoryIds, faker.Random.Int(1, 3)).ToList();
             var profile = ContractorProfile.Submit(account.Id, faker.Name.FullName(), faker.Phone.PhoneNumber("+1 555 ####"),
-                faker.Lorem.Sentence(12), Cities[i % Cities.Length], skills, now).Value;
+                faker.Lorem.Sentence(12), Cities[i % Cities.Length], skills,
+                [$"https://docs.example/demo/id-{i}.pdf"], now).Value;
             profile.VerifyIdentity(now);
             profile.Activate(now);
             profile.ClearDomainEvents();
@@ -78,7 +80,11 @@ internal static class DemoDataSeeder
                     faker.Lorem.Paragraph(),
                     faker.PickRandom(categoryIds),
                     faker.PickRandom(Cities),
+                    faker.Address.StreetAddress(),
+                    faker.Address.BuildingNumber(),
+                    faker.Random.Bool() ? faker.Address.SecondaryAddress() : null,
                     now.AddDays(faker.Random.Int(5, 30)).Date.AddHours(9),
+                    faker.Random.Bool() ? Math.Round(faker.Random.Decimal(50, 800), 2) : null,
                     [$"https://picsum.photos/seed/{faker.Random.AlphaNumeric(8)}/640/480"]);
                 var task = TaskItem.CreateDraft(customer.Id, details, now).Value;
                 if (t == 0)
@@ -97,6 +103,7 @@ internal static class DemoDataSeeder
     private static async Task<UserAccount> CreateAccountAsync(
         UserManager<ApplicationUser> userManager,
         AppDbContext dbContext,
+        Faker faker,
         string email,
         string password,
         string[] roles,
@@ -111,7 +118,8 @@ internal static class DemoDataSeeder
         }
 
         await userManager.AddToRolesAsync(user, roles);
-        var account = UserAccount.CreatePreconfirmed(user.Id, email, now);
+        var account = UserAccount.CreatePreconfirmed(
+            user.Id, email, faker.Name.FirstName(), faker.Name.LastName(), faker.Phone.PhoneNumber("+1 555 ####"), now);
         dbContext.UserAccounts.Add(account);
         return account;
     }

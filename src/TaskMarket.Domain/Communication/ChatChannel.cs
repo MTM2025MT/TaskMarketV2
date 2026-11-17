@@ -50,7 +50,6 @@ public sealed class ChatChannel : AggregateRoot<Guid>
     public Guid CustomerAccountId { get; private set; }
     public Guid ContractorProfileId { get; private set; }
     public Guid ContractorAccountId { get; private set; }
-    public DateTime CreatedAtUtc { get; private set; }
     public IReadOnlyList<ChatMessage> Messages => _messages;
 
     private ChatChannel() { } // EF Core
@@ -66,8 +65,8 @@ public sealed class ChatChannel : AggregateRoot<Guid>
             CustomerAccountId = customerAccountId,
             ContractorProfileId = contractorProfileId,
             ContractorAccountId = contractorAccountId,
-            CreatedAtUtc = nowUtc,
         };
+        channel.MarkCreated(nowUtc);
         channel.AddDomainEvent(new ChatChannelCreated(channel.Id, taskId, customerAccountId, contractorProfileId,
             contractorAccountId)
         { OccurredOnUtc = nowUtc });

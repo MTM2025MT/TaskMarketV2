@@ -31,6 +31,8 @@ public class JobContractTests
         evt.ScheduledDateUtc.ShouldBe(Now.AddDays(7));
         contract.Status.ShouldBe(JobContractStatus.AwaitingPayment);
         contract.SourceId.ShouldBe(sourceId);
+        contract.CreatedAtUtc.ShouldBe(Now); // D-058
+        contract.UpdatedAtUtc.ShouldBe(Now);
     }
 
     [Fact]

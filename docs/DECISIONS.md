@@ -161,39 +161,46 @@ Reason (owner choice in planning): P9 returns the task to Draft when a direct of
 when the offer is sent. The SendDirectOffer handler changes both aggregates (same module, one transaction); the Task
 raises no event of its own. One open direct offer per task; PublishTask is refused while OfferPending.
 **⚠ Spec conflict:** §5 says every state change raises exactly the §7 events; this Task change raises none.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-036 · 2026-11-17 · New Customer command UpdateTaskDraft → TaskDraftUpdated (Draft only)**
 Reason (owner choice in planning): without it a task returned to Draft with a past ScheduledDate could never be
 published or offered again. Route `PUT /api/tasks/{id}`.
 **⚠ Spec conflict:** the command and event are not in §7.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-037 · 2026-11-17 · Task photos are URLs**
 Reason (owner choice): at most 10 absolute http/https URLs, set on create/update draft, stored as a JSON column.
 No file upload or storage abstraction yet.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-038 · 2026-11-17 · Guard rules: no self-dealing, one open bid per contractor, bids only while Published**
 Reason (owner choice, not in spec): a contractor account can't bid on or get a direct offer for its own task (§15 lets
 one account be both); at most one non-terminal bid per contractor per task (backed by a filtered unique index); every
 bid command needs the task Published **and** the bid's bidding round = the task's current round, so bids left open
 when bidding closes without a hire can no longer be acted on.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-039 · 2026-11-17 · Service categories are seeded reference data; city is free text**
 Reason: §2 asks for categories but they are not an aggregate. `ServiceCategories` (int id, name, 10 rows) is seeded
 by the migration; read-only `GET /api/categories`, no admin CRUD. City is trimmed free text compared with SQL Server's
 case-insensitive collation. Contractor skills are the category ids, stored as a JSON column on ContractorProfile (the
 plan said a `ContractorSkills` table; a primitive collection was simpler and EF translates `Contains` to OPENJSON).
+**✅ Approved by owner, 2026-11-17.**
 
 **D-040 · 2026-11-17 · HireContractor creates the JobContract and marks the Task Assigned in one transaction**
 Reason: row 1.21 names both ("JobContract (created) + Task marked Assigned"). Idempotent by the source offer/bid id
 (unique index on `JobContracts.SourceId`).
 **⚠ Spec conflict (possible):** §4 says a module never changes another module's aggregate directly; this Execution
 command changes a Marketplace aggregate. Read as the explicit exception of row 1.21 (the command is sent by P7).
+**✅ Approved by owner, 2026-11-17.**
 
 **D-041 · 2026-11-17 · System commands carry their cause and do nothing once the state moved on**
 Reason: §5/§16 idempotency. `ReturnTaskToDraft(TaskId, DirectOfferId?, BiddingRound?)` returns the task only for that
 offer or round; `CloseBidding(TaskId, BiddingRound)` and `MatchContractors(TaskId, BiddingRound)` only act in that
 round; CloseBidding without an accepted bid waits for `BiddingEndsAtUtc`. If the hire (P7) is processed before P8's
 CloseBidding, the task is already Assigned and no BiddingClosed event is raised (nothing is open any more).
+**✅ Approved by owner, 2026-11-17.**
 
 **D-042 · 2026-11-17 · Negotiation semantics**
 Reason: §9 does not say which accept command applies after counters. AcceptDirectOffer / DeclineDirectOffer /
@@ -201,6 +208,7 @@ AcceptBid act only on the original, uncountered offer/bid; after a counter use A
 A rejected counter is not terminal: the rejecting side may counter with any positive price, the last sender only with
 an improved price. Counters may change the proposed date freely. ExpireDirectOffer (P4) fires only if the contractor
 has not acted on the offer at all; the timeout counts from when the offer was sent.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-043 · 2026-11-17 · Optimistic concurrency and filtered unique indexes; conflicts → 409**
 Reason: two requests on the same aggregate (e.g. two bids accepted at once). Shadow `rowversion` on Tasks,
@@ -208,33 +216,107 @@ DirectOffers, Bids, ChatChannels, JobContracts; filtered unique indexes: one ope
 per contractor and task, one accepted bid per bidding round, one chat per task+customer+contractor, one contract per
 source. `DbUpdateConcurrencyException` and unique-index violations are mapped to 409 ProblemDetails
 (`code: Concurrency.Conflict`) by an API exception handler.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-044 · 2026-11-17 · JobContract in Phase 2 is created only, state `AwaitingPayment`**
 Reason: payment, work, cancel and dispute rows belong to Phases 3 and 4. Every contract counts as active for
 ReturnTaskToDraft until cancellation exists.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-045 · 2026-11-17 · P9's `HireCancelled` trigger deferred to Phase 3**
 Reason: HireCancelled (row 2.3) does not exist yet.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-046 · 2026-11-17 · Notifications via `INotificationService` (email)**
 Reason: §12 names `INotificationService`. Implemented over `IEmailSender`. Notification handlers (not policies: they
 send no commands) for TaskMatchedWithContractors (row 1.11), DirectOfferSent and ContractorHired. Delivery is
 at-least-once (a retried outbox message may send an email twice).
+**✅ Approved by owner, 2026-11-17.**
 
 **D-047 · 2026-11-17 · Bogus demo data: Development only, `Seed:DemoData:Enabled`**
 Reason: D-026. 5 customers and 8 active contractors (`customerN@` / `contractorN@demo.taskmarket.local`), 3 tasks per
 customer (one published). Password from `Seed:DemoData:Password` (user-secrets). Runs once. Accounts and profiles are
 created without events (like D-017); published tasks keep their events so P5/P6 run.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-048 · 2026-11-17 · Rating and past jobs are empty in contractor read models until Phase 3**
 Reason: reviews and completed work do not exist yet; `rating` is null, `reviewCount` 0, `pastJobs` [].
+**✅ Approved by owner, 2026-11-17.**
 
 **D-049 · 2026-11-17 · Chat: REST only, per-message read by the recipient**
 Reason: §13 "plain REST first". Messages are child entities of ChatChannel; MarkMessageAsRead only by the
 recipient (409 for the sender), already read → success without a new event.
+**✅ Approved by owner, 2026-11-17.**
 
 **D-050 · 2026-11-17 · Task visibility and extra read endpoints**
 Reason: needed by a client, not business rules. `GET /api/tasks/mine`, `GET /api/tasks/{id}` (visible to the
 customer, to contractors with an offer/bid/contract on it, and to everyone while Published), `GET /api/chats`.
-"Offers and bids on my task" is one paginated list (Kind = DirectOffer | Bid), newest activity first.
+"Offers and bids on my task" is one paginated list (Kind = DirectOffer | Bid), newest first (D-058).
+
+
+**✅ Approved by owner, 2026-11-17.**
+
+## Phase 2 – owner additions (2026-11-17)
+
+The owner sent these nine requests on 2026-11-17, after the first Phase 2 report, in one message. None of them had
+reached Claude earlier in the session, so none were in the first Phase 2 build.
+
+**D-051 · 2026-11-17 · CancelTaskBeforeHire (Customer) → TaskCancelledBeforeHire, status Cancelled**
+Reason: owner request. Only the task's customer, only in Draft, OfferPending or Published (`POST /api/tasks/{id}/cancel`).
+In the same transaction the open direct offer is ended (`DirectOfferNegotiationEnded`, by the customer) and every open
+bid is closed (`BidRejected`); P9 then finds the task Cancelled and does nothing, the P6 timer too. Refused with 409
+`Task.AgreementPending` when an offer or bid was already accepted but the hire is not processed yet (otherwise P7
+would fail on a cancelled task), and with 409 `Task.CannotCancel` in any other status. Cancelled is terminal.
+**⚠ Spec conflict:** command, event and the Cancelled status are not in §7 (row 2.4 CancelTask is the after-hire
+cancellation on JobContract, Phase 4).
+
+**D-052 · 2026-11-17 · Customer first name and last name on registration**
+Reason: owner request. Required on 0.1 RegisterAccount (max 100 each), stored on UserAccount, shown to the contractor
+in offers and bids (`NegotiationDto.customerFirstName/LastName`), in chats (`ChatChannelDto`) and, after hire, in the
+task's private details. Accounts created before this change have empty names; the seeded Admin is "TaskMarket Admin".
+Extends the input of row 0.1; no new command or event.
+
+**D-053 · 2026-11-17 · Customer phone number, visible to the contractor only after hire**
+Reason: owner request. Interpretation (the request did not say where it is entered): **required on registration**,
+like the names, because every account is a customer (§15). Digits, spaces, parentheses, dashes, optional leading +,
+max 30. Shown only in `TaskDto.private.customerPhoneNumber`, which is filled for the task's customer and for the
+hired contractor. Seeded Admin and accounts created before this change have no phone (null). There is no command to
+change it yet (see open items).
+
+**D-054 · 2026-11-17 · Contractor verification documents**
+Reason: owner request. SubmitContractorProfile (first time and resubmission) requires 1 to 10 absolute http/https
+document URLs, stored on ContractorProfile (JSON column) and shown to the Admin in "Profiles awaiting verification"
+and to the contractor on `/api/contractor-profiles/me`. No upload; URLs only, like task photos (D-037).
+UpdateContractorProfile does not change them.
+
+**D-055 · 2026-11-17 · Full task address; only the city is public before hire**
+Reason: owner request. Task gets Street (max 200), Building (max 100) and optional AddressDetails (max 500; floor,
+apartment, ...). Street and Building are required to publish or send a direct offer (`Task.StreetRequired`,
+`Task.BuildingRequired`), like category, city and date. The address is returned only in `TaskDto.private`, filled for
+the task's customer and for the hired contractor (the contractor of the task's JobContract); every other view,
+including "Open tasks for bidding", shows the city only. Interpretation: "details" is optional.
+
+**D-056 · 2026-11-17 · Optional task budget**
+Reason: owner request. `Budget` (decimal(18,2), > 0 when given) on the draft; shown in every task view, including
+"Open tasks for bidding". It does not limit offer or bid prices.
+
+**D-057 · 2026-11-17 · UpdateContractorProfile (Contractor) → ContractorProfileUpdated**
+Reason: owner request. `PUT /api/contractor-profiles/me`, Contractor role, only an Active profile: changes city,
+skills, bio and phone; status stays Active, no re-verification. Display name and documents are not changed by it
+(they belong to the verified identity). Matching (P5) uses the new city and skills from the next publish on.
+**⚠ Spec conflict:** command and event are not in §7.
+
+**D-058 · 2026-11-17 · CreatedAtUtc and UpdatedAtUtc on every aggregate; lists newest first**
+Reason: owner request. Both live in `AggregateRoot`: set by the factory, `UpdatedAtUtc` moves with every raised event
+and with the few changes that raise no event (D-035 reserve, D-040 assign). All aggregates have them (UserAccount,
+ContractorProfile, Task, DirectOffer, Bid, ChatChannel, JobContract); the existing `RegisteredAtUtc`, `SubmittedAtUtc`,
+`HiredAtUtc` stay. Every list is sorted by `CreatedAtUtc` descending (ties by id): my tasks, open tasks (was: bidding
+end), offers and bids, my offers, my bids, available contractors (was: name), chats (was: last message), profiles
+awaiting verification (was: oldest first). Chat messages: newest `SentAtUtc` first. Categories stay alphabetical
+(reference data, not an aggregate). Migration `Phase2Additions` backfills existing rows from their existing dates.
+
+**D-059 · 2026-11-17 · Optional note on every direct offer, bid and counter round**
+Reason: owner request. `Note` (max 500) on SendDirectOffer, SubmitBid, SubmitCounterOffer and SubmitCounterBid,
+stored on each negotiation round; the offer/bid also exposes the latest round's note. The *Sent/*Submitted events
+carry it. Accept, reject, decline and end take no note.
 

@@ -14,16 +14,20 @@ public sealed record TaskDraftRequest(
     string? Description,
     int? CategoryId,
     string? City,
+    string? Street,
+    string? Building,
+    string? AddressDetails,
     DateTime? ScheduledDateUtc,
+    decimal? Budget,
     IReadOnlyList<string>? PhotoUrls);
 
 public sealed record CreateTaskDraftResponse(Guid TaskId);
 
-public sealed record SendDirectOfferRequest(Guid ContractorProfileId, decimal Price, DateTime ProposedDateUtc);
+public sealed record SendDirectOfferRequest(Guid ContractorProfileId, decimal Price, DateTime ProposedDateUtc, string? Note = null);
 
 public sealed record SendDirectOfferResponse(Guid DirectOfferId);
 
-public sealed record SubmitBidRequest(decimal Price, DateTime ProposedDateUtc);
+public sealed record SubmitBidRequest(decimal Price, DateTime ProposedDateUtc, string? Note = null);
 
 public sealed record SubmitBidResponse(Guid BidId);
 
@@ -39,7 +43,8 @@ public sealed class TasksController(ISender sender) : ApiController
     {
         var result = await sender.Send(
             new CreateTaskDraft(User.GetAccountId(), request.Title, request.Description, request.CategoryId, request.City,
-                request.ScheduledDateUtc, request.PhotoUrls ?? []),
+                request.Street, request.Building, request.AddressDetails, request.ScheduledDateUtc, request.Budget,
+                request.PhotoUrls ?? []),
             cancellationToken);
         return result.Match(
             ok => CreatedAtAction(nameof(Get), new { id = ok.TaskId }, new CreateTaskDraftResponse(ok.TaskId)),
@@ -54,7 +59,8 @@ public sealed class TasksController(ISender sender) : ApiController
     {
         var result = await sender.Send(
             new UpdateTaskDraft(User.GetAccountId(), id, request.Title, request.Description, request.CategoryId, request.City,
-                request.ScheduledDateUtc, request.PhotoUrls ?? []),
+                request.Street, request.Building, request.AddressDetails, request.ScheduledDateUtc, request.Budget,
+                request.PhotoUrls ?? []),
             cancellationToken);
         return result.Match(_ => NoContent(), Problem);
     }
@@ -104,6 +110,18 @@ public sealed class TasksController(ISender sender) : ApiController
         return result.Match(_ => NoContent(), Problem);
     }
 
+    /// <summary>
+    /// CancelTaskBeforeHire (D-051): Draft, OfferPending or Published only; ends the open direct offer and closes open bids.
+    /// </summary>
+    [HttpPost("{id:guid}/cancel")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new CancelTaskBeforeHire(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
     /// <summary>1.2 SendDirectOffer.</summary>
     [HttpPost("{id:guid}/direct-offers")]
     [Authorize(Roles = Roles.Customer)]
@@ -111,7 +129,7 @@ public sealed class TasksController(ISender sender) : ApiController
     public async Task<IActionResult> SendDirectOffer(Guid id, SendDirectOfferRequest request, CancellationToken cancellationToken)
     {
         var result = await sender.Send(
-            new SendDirectOffer(User.GetAccountId(), id, request.ContractorProfileId, request.Price, request.ProposedDateUtc),
+            new SendDirectOffer(User.GetAccountId(), id, request.ContractorProfileId, request.Price, request.ProposedDateUtc, request.Note),
             cancellationToken);
         return result.Match(
             ok => StatusCode(StatusCodes.Status201Created, new SendDirectOfferResponse(ok.DirectOfferId)),
@@ -136,7 +154,7 @@ public sealed class TasksController(ISender sender) : ApiController
     public async Task<IActionResult> SubmitBid(Guid id, SubmitBidRequest request, CancellationToken cancellationToken)
     {
         var result = await sender.Send(
-            new SubmitBid(User.GetAccountId(), id, request.Price, request.ProposedDateUtc), cancellationToken);
+            new SubmitBid(User.GetAccountId(), id, request.Price, request.ProposedDateUtc, request.Note), cancellationToken);
         return result.Match(ok => StatusCode(StatusCodes.Status201Created, new SubmitBidResponse(ok.BidId)), Problem);
     }
 }

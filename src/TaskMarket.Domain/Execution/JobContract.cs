@@ -81,6 +81,7 @@ public sealed class JobContract : AggregateRoot<Guid>
             Status = JobContractStatus.AwaitingPayment,
             HiredAtUtc = nowUtc,
         };
+        contract.MarkCreated(nowUtc);
         contract.AddDomainEvent(new ContractorHired(contract.Id, taskId, customerAccountId, contractorProfileId,
             contractorAccountId, price, scheduledDateUtc)
         { OccurredOnUtc = nowUtc });

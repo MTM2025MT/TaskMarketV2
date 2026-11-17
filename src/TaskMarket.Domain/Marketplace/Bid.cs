@@ -37,9 +37,10 @@ public sealed class Bid : Negotiation
         Guid contractorAccountId,
         decimal price,
         DateTime proposedDateUtc,
+        string? note,
         DateTime nowUtc)
     {
-        var errors = ValidateOpening(customerAccountId, contractorAccountId, price, proposedDateUtc, nowUtc);
+        var errors = ValidateOpening(customerAccountId, contractorAccountId, price, proposedDateUtc, note, nowUtc);
         if (errors.Count > 0)
         {
             return errors;
@@ -47,9 +48,9 @@ public sealed class Bid : Negotiation
 
         var bid = new Bid { Status = BidStatus.Submitted, BiddingRound = biddingRound };
         bid.Open(taskId, customerAccountId, contractorProfileId, contractorAccountId, NegotiationSide.Contractor,
-            price, proposedDateUtc, nowUtc);
+            price, proposedDateUtc, note, nowUtc);
         bid.AddDomainEvent(new BidSubmitted(bid.Id, taskId, biddingRound, customerAccountId, contractorProfileId,
-            contractorAccountId, price, proposedDateUtc)
+            contractorAccountId, price, proposedDateUtc, bid.Note)
         { OccurredOnUtc = nowUtc });
         return bid;
     }
@@ -70,16 +71,17 @@ public sealed class Bid : Negotiation
     }
 
     /// <summary>1.14 Customer or Contractor SubmitCounterBid -> CounterBidSubmitted.</summary>
-    public ErrorOr<Success> SubmitCounter(NegotiationSide side, decimal price, DateTime proposedDateUtc, DateTime nowUtc)
+    public ErrorOr<Success> SubmitCounter(
+        NegotiationSide side, decimal price, DateTime proposedDateUtc, string? note, DateTime nowUtc)
     {
-        var added = AddCounter(side, price, proposedDateUtc, nowUtc);
+        var added = AddCounter(side, price, proposedDateUtc, note, nowUtc);
         if (added.IsError)
         {
             return added.Errors;
         }
 
         Status = BidStatus.Countered;
-        AddDomainEvent(new CounterBidSubmitted(Id, TaskId, side, price, proposedDateUtc) { OccurredOnUtc = nowUtc });
+        AddDomainEvent(new CounterBidSubmitted(Id, TaskId, side, price, proposedDateUtc, Note) { OccurredOnUtc = nowUtc });
         return Result.Success;
     }
 

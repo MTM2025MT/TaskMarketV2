@@ -17,7 +17,11 @@ public enum ContractorProfileStatus
 /// </summary>
 public sealed class ContractorProfile : AggregateRoot<Guid>
 {
+    /// <summary>D-054.</summary>
+    public const int MaxVerificationDocuments = 10;
+
     private List<int> _categoryIds = [];
+    private List<string> _verificationDocumentUrls = [];
 
     public Guid UserAccountId { get; private set; }
     public string DisplayName { get; private set; } = null!;
@@ -27,6 +31,9 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
 
     /// <summary>Skills: the service categories the contractor works in.</summary>
     public IReadOnlyList<int> CategoryIds => _categoryIds;
+
+    /// <summary>Identity documents for the Admin's verification (D-054): absolute http/https URLs.</summary>
+    public IReadOnlyList<string> VerificationDocumentUrls => _verificationDocumentUrls;
     public ContractorProfileStatus Status { get; private set; }
     public DateTime SubmittedAtUtc { get; private set; }
     public DateTime? VerifiedAtUtc { get; private set; }
@@ -48,23 +55,33 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         string? bio,
         string city,
         IEnumerable<int> categoryIds,
+        IEnumerable<string> verificationDocumentUrls,
         DateTime nowUtc)
     {
         var skills = categoryIds.Distinct().ToList();
+        var documents = verificationDocumentUrls.Select(u => u.Trim()).ToList();
         var errors = ValidateDetails(displayName, phoneNumber, city, skills);
+        errors.AddRange(ValidateDocuments(documents));
         if (errors.Count > 0)
         {
             return errors;
         }
 
         var profile = new ContractorProfile { Id = Guid.NewGuid(), UserAccountId = userAccountId };
-        profile.ApplySubmission(displayName, phoneNumber, bio, city, skills, nowUtc);
+        profile.MarkCreated(nowUtc);
+        profile.ApplySubmission(displayName, phoneNumber, bio, city, skills, documents, nowUtc);
         return profile;
     }
 
     /// <summary>0.5 SubmitContractorProfile again after a 0.7 rejection -> ProfileSubmitted.</summary>
     public ErrorOr<Success> Resubmit(
-        string displayName, string phoneNumber, string? bio, string city, IEnumerable<int> categoryIds, DateTime nowUtc)
+        string displayName,
+        string phoneNumber,
+        string? bio,
+        string city,
+        IEnumerable<int> categoryIds,
+        IEnumerable<string> verificationDocumentUrls,
+        DateTime nowUtc)
     {
         if (Status != ContractorProfileStatus.Rejected)
         {
@@ -72,13 +89,15 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         }
 
         var skills = categoryIds.Distinct().ToList();
+        var documents = verificationDocumentUrls.Select(u => u.Trim()).ToList();
         var errors = ValidateDetails(displayName, phoneNumber, city, skills);
+        errors.AddRange(ValidateDocuments(documents));
         if (errors.Count > 0)
         {
             return errors;
         }
 
-        ApplySubmission(displayName, phoneNumber, bio, city, skills, nowUtc);
+        ApplySubmission(displayName, phoneNumber, bio, city, skills, documents, nowUtc);
         return Result.Success;
     }
 
@@ -135,20 +154,74 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         return Result.Success;
     }
 
+    /// <summary>
+    /// UpdateContractorProfile (D-057, not in spec section 7) -> ContractorProfileUpdated.
+    /// Only an active profile; changes city, skills, bio and phone without a new verification.
+    /// </summary>
+    public ErrorOr<Success> Update(string city, IEnumerable<int> categoryIds, string? bio, string phoneNumber, DateTime nowUtc)
+    {
+        if (Status != ContractorProfileStatus.Active)
+        {
+            return DomainErrors.ContractorProfile.NotActive;
+        }
+
+        var skills = categoryIds.Distinct().ToList();
+        var errors = ValidateDetails(DisplayName, phoneNumber, city, skills);
+        if (errors.Count > 0)
+        {
+            return errors;
+        }
+
+        City = city.Trim();
+        _categoryIds = skills;
+        Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
+        PhoneNumber = phoneNumber.Trim();
+        AddDomainEvent(new ContractorProfileUpdated(Id, UserAccountId) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
     private void ApplySubmission(
-        string displayName, string phoneNumber, string? bio, string city, List<int> categoryIds, DateTime nowUtc)
+        string displayName,
+        string phoneNumber,
+        string? bio,
+        string city,
+        List<int> categoryIds,
+        List<string> verificationDocumentUrls,
+        DateTime nowUtc)
     {
         DisplayName = displayName.Trim();
         PhoneNumber = phoneNumber.Trim();
         Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
         City = city.Trim();
         _categoryIds = categoryIds;
+        _verificationDocumentUrls = verificationDocumentUrls;
         Status = ContractorProfileStatus.Submitted;
         SubmittedAtUtc = nowUtc;
         VerifiedAtUtc = null;
         RejectedAtUtc = null;
         RejectionReason = null;
         AddDomainEvent(new ProfileSubmitted(Id, UserAccountId) { OccurredOnUtc = nowUtc });
+    }
+
+    private static List<Error> ValidateDocuments(List<string> documentUrls)
+    {
+        var errors = new List<Error>();
+        if (documentUrls.Count == 0)
+        {
+            errors.Add(DomainErrors.ContractorProfile.VerificationDocumentsRequired);
+        }
+
+        if (documentUrls.Count > MaxVerificationDocuments)
+        {
+            errors.Add(DomainErrors.ContractorProfile.TooManyVerificationDocuments);
+        }
+
+        if (documentUrls.Any(u => !Urls.IsHttp(u)))
+        {
+            errors.Add(DomainErrors.ContractorProfile.InvalidVerificationDocumentUrl);
+        }
+
+        return errors;
     }
 
     private static List<Error> ValidateDetails(string displayName, string phoneNumber, string city, List<int> categoryIds)

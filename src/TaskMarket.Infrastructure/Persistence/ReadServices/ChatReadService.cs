@@ -17,17 +17,21 @@ internal sealed class ChatReadService(AppDbContext dbContext) : IChatReadService
             from c in channels
             join t in dbContext.Tasks.AsNoTracking() on c.TaskId equals t.Id
             join p in dbContext.ContractorProfiles.AsNoTracking() on c.ContractorProfileId equals p.Id
+            join u in dbContext.UserAccounts.AsNoTracking() on c.CustomerAccountId equals u.Id
             let lastMessageAt = dbContext.ChatMessages.Where(m => m.ChatChannelId == c.Id).Max(m => (DateTime?)m.SentAtUtc)
-            orderby (lastMessageAt ?? c.CreatedAtUtc) descending
+            orderby c.CreatedAtUtc descending, c.Id
             select new ChatChannelDto(
                 c.Id,
                 c.TaskId,
                 t.Title,
                 c.CustomerAccountId,
+                u.FirstName,
+                u.LastName,
                 c.ContractorProfileId,
                 c.ContractorAccountId,
                 p.DisplayName,
                 c.CreatedAtUtc,
+                c.UpdatedAtUtc,
                 lastMessageAt,
                 dbContext.ChatMessages.Count(m => m.ChatChannelId == c.Id && m.SenderAccountId != accountId && m.ReadAtUtc == null)))
             .Skip((page - 1) * pageSize)
@@ -53,7 +57,7 @@ internal sealed class ChatReadService(AppDbContext dbContext) : IChatReadService
         var messages = dbContext.ChatMessages.AsNoTracking().Where(m => m.ChatChannelId == chatChannelId);
         var total = await messages.CountAsync(cancellationToken);
         var items = await messages
-            .OrderByDescending(m => m.SentAtUtc)
+            .OrderByDescending(m => m.SentAtUtc).ThenBy(m => m.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(m => new ChatMessageDto(m.Id, m.SenderAccountId, m.Text, m.SentAtUtc, m.ReadAtUtc))

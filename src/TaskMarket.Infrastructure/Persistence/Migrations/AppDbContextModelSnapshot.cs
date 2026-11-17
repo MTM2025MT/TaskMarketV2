@@ -180,6 +180,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TaskId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ContractorAccountId");
@@ -234,6 +237,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ContractorProfileId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid>("CustomerAccountId")
                         .HasColumnType("uniqueidentifier");
 
@@ -268,6 +274,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TaskId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ContractorProfileId");
@@ -301,6 +310,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -329,8 +341,15 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("SubmittedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid>("UserAccountId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.PrimitiveCollection<string>("VerificationDocumentUrls")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<DateTime?>("VerifiedAtUtc")
                         .HasColumnType("datetime2");
@@ -353,10 +372,18 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("ConfirmedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Email")
                         .IsRequired()
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("FirstName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<int>("IdentityUserId")
                         .HasColumnType("int");
@@ -364,7 +391,19 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsConfirmed")
                         .HasColumnType("bit");
 
+                    b.Property<string>("LastName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
                     b.Property<DateTime>("RegisteredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("VerificationTokenExpiresAtUtc")
@@ -406,6 +445,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<decimal>("Price")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -435,7 +478,7 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CustomerAccountId");
 
-                    b.HasIndex("ContractorAccountId", "UpdatedAtUtc");
+                    b.HasIndex("ContractorAccountId", "CreatedAtUtc");
 
                     b.HasIndex("TaskId", "BiddingRound")
                         .IsUnique()
@@ -475,6 +518,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<decimal>("Price")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -509,7 +556,7 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("UX_DirectOffers_OpenPerTask")
                         .HasFilter("[Status] IN ('Sent', 'Countered')");
 
-                    b.HasIndex("ContractorAccountId", "UpdatedAtUtc");
+                    b.HasIndex("ContractorAccountId", "CreatedAtUtc");
 
                     b.ToTable("DirectOffers", (string)null);
                 });
@@ -519,11 +566,26 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("AddressDetails")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
                     b.Property<DateTime?>("BiddingEndsAtUtc")
                         .HasColumnType("datetime2");
 
                     b.Property<int>("BiddingRound")
                         .HasColumnType("int");
+
+                    b.Property<decimal?>("Budget")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Building")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<int?>("CategoryId")
                         .HasColumnType("int");
@@ -568,16 +630,23 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
+                    b.Property<string>("Street")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<string>("Title")
                         .IsRequired()
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("Id");
 
                     b.HasIndex("CategoryId");
 
-                    b.HasIndex("CustomerAccountId");
+                    b.HasIndex("CustomerAccountId", "CreatedAtUtc");
 
                     b.HasIndex("Status", "CategoryId", "City");
 
@@ -959,6 +1028,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                             b1.Property<bool>("IsRejected")
                                 .HasColumnType("bit");
 
+                            b1.Property<string>("Note")
+                                .HasMaxLength(500)
+                                .HasColumnType("nvarchar(500)");
+
                             b1.Property<decimal>("Price")
                                 .HasPrecision(18, 2)
                                 .HasColumnType("decimal(18,2)");
@@ -1021,6 +1094,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                             b1.Property<bool>("IsRejected")
                                 .HasColumnType("bit");
+
+                            b1.Property<string>("Note")
+                                .HasMaxLength(500)
+                                .HasColumnType("nvarchar(500)");
 
                             b1.Property<decimal>("Price")
                                 .HasPrecision(18, 2)

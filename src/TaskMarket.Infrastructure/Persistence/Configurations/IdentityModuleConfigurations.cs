@@ -13,6 +13,9 @@ internal sealed class UserAccountConfiguration : IEntityTypeConfiguration<UserAc
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.Email).HasMaxLength(256).IsRequired();
+        builder.Property(x => x.FirstName).HasMaxLength(100).IsRequired();
+        builder.Property(x => x.LastName).HasMaxLength(100).IsRequired();
+        builder.Property(x => x.PhoneNumber).HasMaxLength(30);
         builder.HasIndex(x => x.Email).IsUnique();
         builder.HasIndex(x => x.IdentityUserId).IsUnique();
         builder.HasOne<ApplicationUser>().WithOne().HasForeignKey<UserAccount>(x => x.IdentityUserId);
@@ -34,6 +37,10 @@ internal sealed class ContractorProfileConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.City).HasMaxLength(100).IsRequired();
         builder.PrimitiveCollection(x => x.CategoryIds)
             .HasField("_categoryIds")
+            .UsePropertyAccessMode(PropertyAccessMode.Field)
+            .IsRequired();
+        builder.PrimitiveCollection(x => x.VerificationDocumentUrls)
+            .HasField("_verificationDocumentUrls")
             .UsePropertyAccessMode(PropertyAccessMode.Field)
             .IsRequired();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
