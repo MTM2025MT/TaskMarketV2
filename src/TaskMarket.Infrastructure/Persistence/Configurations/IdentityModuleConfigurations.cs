@@ -31,9 +31,14 @@ internal sealed class ContractorProfileConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.PhoneNumber).HasMaxLength(30).IsRequired();
         builder.Property(x => x.Bio).HasMaxLength(1000);
         builder.Property(x => x.RejectionReason).HasMaxLength(500);
+        builder.Property(x => x.City).HasMaxLength(100).IsRequired();
+        builder.PrimitiveCollection(x => x.CategoryIds)
+            .HasField("_categoryIds")
+            .UsePropertyAccessMode(PropertyAccessMode.Field)
+            .IsRequired();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
         builder.HasIndex(x => x.UserAccountId).IsUnique();
-        builder.HasIndex(x => x.Status);
+        builder.HasIndex(x => new { x.Status, x.City });
         builder.HasOne<UserAccount>().WithOne().HasForeignKey<ContractorProfile>(x => x.UserAccountId);
         builder.Ignore(x => x.DomainEvents);
         builder.Ignore(x => x.IsAvailableForMatching);

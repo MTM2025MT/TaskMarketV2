@@ -155,6 +155,131 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.ToTable("AspNetUserTokens", (string)null);
                 });
 
+            modelBuilder.Entity("TaskMarket.Domain.Communication.ChatChannel", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractorAccountId");
+
+                    b.HasIndex("ContractorProfileId");
+
+                    b.HasIndex("CustomerAccountId");
+
+                    b.HasIndex("TaskId", "CustomerAccountId", "ContractorProfileId")
+                        .IsUnique();
+
+                    b.ToTable("ChatChannels", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Communication.ChatMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ChatChannelId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ReadAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("SenderAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("SentAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChatChannelId", "SentAtUtc");
+
+                    b.ToTable("ChatMessages", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Execution.JobContract", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("HiredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime>("ScheduledDateUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractorProfileId");
+
+                    b.HasIndex("SourceId")
+                        .IsUnique();
+
+                    b.HasIndex("TaskId");
+
+                    b.ToTable("JobContracts", (string)null);
+                });
+
             modelBuilder.Entity("TaskMarket.Domain.Identity.ContractorProfile", b =>
                 {
                     b.Property<Guid>("Id")
@@ -166,6 +291,15 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<string>("Bio")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
+
+                    b.PrimitiveCollection<string>("CategoryIds")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("City")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
@@ -203,10 +337,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Status");
-
                     b.HasIndex("UserAccountId")
                         .IsUnique();
+
+                    b.HasIndex("Status", "City");
 
                     b.ToTable("ContractorProfiles", (string)null);
                 });
@@ -245,6 +379,209 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("UserAccounts", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Marketplace.Bid", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("BiddingRound")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ContractorAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("LastOfferBy")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("ProposedDateUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractorProfileId");
+
+                    b.HasIndex("CustomerAccountId");
+
+                    b.HasIndex("ContractorAccountId", "UpdatedAtUtc");
+
+                    b.HasIndex("TaskId", "BiddingRound")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Bids_AcceptedPerRound")
+                        .HasFilter("[Status] = 'Accepted'");
+
+                    b.HasIndex("TaskId", "ContractorProfileId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_Bids_OpenPerContractorAndTask")
+                        .HasFilter("[Status] IN ('Submitted', 'Countered')");
+
+                    b.ToTable("Bids", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Marketplace.DirectOffer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("ContractorRespondedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("LastOfferBy")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("Price")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("ProposedDateUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractorProfileId");
+
+                    b.HasIndex("CustomerAccountId");
+
+                    b.HasIndex("TaskId")
+                        .IsUnique()
+                        .HasDatabaseName("UX_DirectOffers_OpenPerTask")
+                        .HasFilter("[Status] IN ('Sent', 'Countered')");
+
+                    b.HasIndex("ContractorAccountId", "UpdatedAtUtc");
+
+                    b.ToTable("DirectOffers", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Marketplace.TaskItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("BiddingEndsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("BiddingRound")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CategoryId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("City")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("CurrentDirectOfferId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)");
+
+                    b.Property<Guid?>("JobContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("MatchedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.PrimitiveCollection<string>("PhotoUrls")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime?>("ScheduledDateUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("CustomerAccountId");
+
+                    b.HasIndex("Status", "CategoryId", "City");
+
+                    b.ToTable("Tasks", (string)null);
                 });
 
             modelBuilder.Entity("TaskMarket.Infrastructure.Identity.ApplicationUser", b =>
@@ -407,6 +744,76 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.ToTable("OutboxMessageConsumers", (string)null);
                 });
 
+            modelBuilder.Entity("TaskMarket.Infrastructure.Persistence.ReferenceData.ServiceCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("ServiceCategories", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Name = "Plumbing"
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Name = "Electrical"
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Name = "Cleaning"
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Name = "Painting"
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Name = "Carpentry"
+                        },
+                        new
+                        {
+                            Id = 6,
+                            Name = "Moving"
+                        },
+                        new
+                        {
+                            Id = 7,
+                            Name = "Gardening"
+                        },
+                        new
+                        {
+                            Id = 8,
+                            Name = "Appliance repair"
+                        },
+                        new
+                        {
+                            Id = 9,
+                            Name = "Heating and cooling"
+                        },
+                        new
+                        {
+                            Id = 10,
+                            Name = "Handyman"
+                        });
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<int>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole<int>", null)
@@ -458,6 +865,45 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("TaskMarket.Domain.Communication.ChatChannel", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Marketplace.TaskItem", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Communication.ChatMessage", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Communication.ChatChannel", null)
+                        .WithMany("Messages")
+                        .HasForeignKey("ChatChannelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Execution.JobContract", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Marketplace.TaskItem", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("TaskMarket.Domain.Identity.ContractorProfile", b =>
                 {
                     b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
@@ -472,6 +918,146 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.HasOne("TaskMarket.Infrastructure.Identity.ApplicationUser", null)
                         .WithOne()
                         .HasForeignKey("TaskMarket.Domain.Identity.UserAccount", "IdentityUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Marketplace.Bid", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Marketplace.TaskItem", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.OwnsMany("TaskMarket.Domain.Marketplace.NegotiationRound", "Rounds", b1 =>
+                        {
+                            b1.Property<Guid>("BidId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<int>("Number")
+                                .HasColumnType("int");
+
+                            b1.Property<bool>("IsRejected")
+                                .HasColumnType("bit");
+
+                            b1.Property<decimal>("Price")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("decimal(18,2)");
+
+                            b1.Property<DateTime>("ProposedDateUtc")
+                                .HasColumnType("datetime2");
+
+                            b1.Property<DateTime>("SentAtUtc")
+                                .HasColumnType("datetime2");
+
+                            b1.Property<string>("Side")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("nvarchar(20)");
+
+                            b1.HasKey("BidId", "Number");
+
+                            b1.ToTable("BidRounds", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("BidId");
+                        });
+
+                    b.Navigation("Rounds");
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Marketplace.DirectOffer", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Marketplace.TaskItem", null)
+                        .WithMany()
+                        .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.OwnsMany("TaskMarket.Domain.Marketplace.NegotiationRound", "Rounds", b1 =>
+                        {
+                            b1.Property<Guid>("DirectOfferId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<int>("Number")
+                                .HasColumnType("int");
+
+                            b1.Property<bool>("IsRejected")
+                                .HasColumnType("bit");
+
+                            b1.Property<decimal>("Price")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("decimal(18,2)");
+
+                            b1.Property<DateTime>("ProposedDateUtc")
+                                .HasColumnType("datetime2");
+
+                            b1.Property<DateTime>("SentAtUtc")
+                                .HasColumnType("datetime2");
+
+                            b1.Property<string>("Side")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("nvarchar(20)");
+
+                            b1.HasKey("DirectOfferId", "Number");
+
+                            b1.ToTable("DirectOfferRounds", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("DirectOfferId");
+                        });
+
+                    b.Navigation("Rounds");
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Marketplace.TaskItem", b =>
+                {
+                    b.HasOne("TaskMarket.Infrastructure.Persistence.ReferenceData.ServiceCategory", null)
+                        .WithMany()
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -492,6 +1078,11 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasForeignKey("OutboxMessageId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Communication.ChatChannel", b =>
+                {
+                    b.Navigation("Messages");
                 });
 #pragma warning restore 612, 618
         }

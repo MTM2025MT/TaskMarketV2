@@ -10,8 +10,13 @@ using Microsoft.IdentityModel.Tokens;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Common.Options;
 using TaskMarket.Application.Common.Security;
+using TaskMarket.Application.Communication.Abstractions;
+using TaskMarket.Application.Communication.Queries;
+using TaskMarket.Application.Execution.Abstractions;
 using TaskMarket.Application.Identity.Abstractions;
 using TaskMarket.Application.Identity.Queries;
+using TaskMarket.Application.Marketplace.Abstractions;
+using TaskMarket.Application.Marketplace.Queries;
 using TaskMarket.Infrastructure.Email;
 using TaskMarket.Infrastructure.Identity;
 using TaskMarket.Infrastructure.Jobs;
@@ -54,6 +59,16 @@ public static class DependencyInjection
         services.AddScoped<IUserAccountRepository, UserAccountRepository>();
         services.AddScoped<IContractorProfileRepository, ContractorProfileRepository>();
         services.AddScoped<IContractorProfileReadService, ContractorProfileReadService>();
+
+        services.AddScoped<ITaskRepository, TaskRepository>();
+        services.AddScoped<IDirectOfferRepository, DirectOfferRepository>();
+        services.AddScoped<IBidRepository, BidRepository>();
+        services.AddScoped<IJobContractRepository, JobContractRepository>();
+        services.AddScoped<IChatChannelRepository, ChatChannelRepository>();
+        services.AddScoped<IServiceCategoryLookup, ServiceCategoryLookup>();
+        services.AddScoped<IContractorMatcher, ContractorMatcher>();
+        services.AddScoped<IMarketplaceReadService, MarketplaceReadService>();
+        services.AddScoped<IChatReadService, ChatReadService>();
     }
 
     private static void AddIdentityAndJwt(IServiceCollection services, IConfiguration configuration)
@@ -123,6 +138,7 @@ public static class DependencyInjection
     {
         services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.SectionName));
         services.AddScoped<IEmailSender, MailKitEmailSender>();
+        services.AddScoped<INotificationService, EmailNotificationService>();
     }
 
     private static void AddJobs(IServiceCollection services, IConfiguration configuration, string connectionString)

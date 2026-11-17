@@ -3,6 +3,7 @@ using FluentValidation;
 using Mediator;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Identity.Abstractions;
+using TaskMarket.Application.Marketplace.Abstractions;
 using TaskMarket.Domain.Common;
 using TaskMarket.Domain.Identity;
 
@@ -35,6 +36,7 @@ public sealed class SubmitContractorProfileValidator : AbstractValidator<SubmitC
 public sealed class SubmitContractorProfileHandler(
     IUserAccountRepository accounts,
     IContractorProfileRepository profiles,
+    IServiceCategoryLookup categories,
     IUnitOfWork unitOfWork,
     IClock clock) : ICommandHandler<SubmitContractorProfile, ErrorOr<SubmitContractorProfileResult>>
 {
@@ -50,6 +52,11 @@ public sealed class SubmitContractorProfileHandler(
         if (!account.IsConfirmed)
         {
             return DomainErrors.UserAccount.NotConfirmed;
+        }
+
+        if (!await categories.AllExistAsync(command.CategoryIds.Distinct().ToList(), cancellationToken))
+        {
+            return DomainErrors.ServiceCategory.NotFound;
         }
 
         var now = clock.UtcNow;

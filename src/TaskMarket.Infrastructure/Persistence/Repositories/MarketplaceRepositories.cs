@@ -1,0 +1,105 @@
+using Microsoft.EntityFrameworkCore;
+using TaskMarket.Application.Communication.Abstractions;
+using TaskMarket.Application.Execution.Abstractions;
+using TaskMarket.Application.Marketplace.Abstractions;
+using TaskMarket.Domain.Communication;
+using TaskMarket.Domain.Execution;
+using TaskMarket.Domain.Identity;
+using TaskMarket.Domain.Marketplace;
+
+namespace TaskMarket.Infrastructure.Persistence.Repositories;
+
+internal sealed class TaskRepository(AppDbContext dbContext) : ITaskRepository
+{
+    public Task<TaskItem?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.Tasks.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public void Add(TaskItem task) => dbContext.Tasks.Add(task);
+}
+
+internal sealed class DirectOfferRepository(AppDbContext dbContext) : IDirectOfferRepository
+{
+    public Task<DirectOffer?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.DirectOffers.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public void Add(DirectOffer offer) => dbContext.DirectOffers.Add(offer);
+}
+
+internal sealed class BidRepository(AppDbContext dbContext) : IBidRepository
+{
+    private static readonly BidStatus[] OpenStatuses = [BidStatus.Submitted, BidStatus.Countered];
+
+    public Task<Bid?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.Bids.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public async Task<IReadOnlyList<Bid>> GetByTaskAsync(Guid taskId, CancellationToken cancellationToken) =>
+        await dbContext.Bids.Where(x => x.TaskId == taskId).ToListAsync(cancellationToken);
+
+    public Task<bool> HasOpenBidAsync(Guid taskId, Guid contractorProfileId, CancellationToken cancellationToken) =>
+        dbContext.Bids.AnyAsync(
+            x => x.TaskId == taskId && x.ContractorProfileId == contractorProfileId && OpenStatuses.Contains(x.Status),
+            cancellationToken);
+
+    public Task<Guid?> GetAcceptedBidIdAsync(Guid taskId, int biddingRound, CancellationToken cancellationToken) =>
+        dbContext.Bids
+            .Where(x => x.TaskId == taskId && x.BiddingRound == biddingRound && x.Status == BidStatus.Accepted)
+            .Select(x => (Guid?)x.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public void Add(Bid bid) => dbContext.Bids.Add(bid);
+}
+
+internal sealed class JobContractRepository(AppDbContext dbContext) : IJobContractRepository
+{
+    public Task<JobContract?> GetBySourceIdAsync(Guid sourceId, CancellationToken cancellationToken) =>
+        dbContext.JobContracts.FirstOrDefaultAsync(x => x.SourceId == sourceId, cancellationToken);
+
+    // Phase 2: every contract is active (cancel/finish come in Phases 3 and 4).
+    public Task<bool> HasActiveForTaskAsync(Guid taskId, CancellationToken cancellationToken) =>
+        dbContext.JobContracts.AnyAsync(x => x.TaskId == taskId, cancellationToken);
+
+    public void Add(JobContract contract) => dbContext.JobContracts.Add(contract);
+}
+
+internal sealed class ChatChannelRepository(AppDbContext dbContext) : IChatChannelRepository
+{
+    public Task<ChatChannel?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.ChatChannels.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public Task<ChatChannel?> GetWithMessageAsync(Guid id, Guid messageId, CancellationToken cancellationToken) =>
+        dbContext.ChatChannels
+            .Include(x => x.Messages.Where(m => m.Id == messageId))
+            .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public Task<ChatChannel?> FindAsync(
+        Guid taskId, Guid customerAccountId, Guid contractorProfileId, CancellationToken cancellationToken) =>
+        dbContext.ChatChannels.FirstOrDefaultAsync(
+            x => x.TaskId == taskId && x.CustomerAccountId == customerAccountId && x.ContractorProfileId == contractorProfileId,
+            cancellationToken);
+
+    public void Add(ChatChannel channel) => dbContext.ChatChannels.Add(channel);
+}
+
+internal sealed class ServiceCategoryLookup(AppDbContext dbContext) : IServiceCategoryLookup
+{
+    public async Task<bool> AllExistAsync(IReadOnlyCollection<int> categoryIds, CancellationToken cancellationToken)
+    {
+        var distinct = categoryIds.Distinct().ToList();
+        var found = await dbContext.ServiceCategories.CountAsync(c => distinct.Contains(c.Id), cancellationToken);
+        return found == distinct.Count;
+    }
+}
+
+/// <summary>Matching = same category + same city, active and not suspended contractors (spec section 15).</summary>
+internal sealed class ContractorMatcher(AppDbContext dbContext) : IContractorMatcher
+{
+    public async Task<IReadOnlyList<Guid>> FindAvailableAsync(
+        int categoryId, string city, Guid excludeAccountId, CancellationToken cancellationToken) =>
+        await dbContext.ContractorProfiles.AsNoTracking()
+            .Where(p => p.Status == ContractorProfileStatus.Active && !p.IsSuspended
+                && p.City == city
+                && p.CategoryIds.Contains(categoryId)
+                && p.UserAccountId != excludeAccountId)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
+}

@@ -75,6 +75,9 @@ public static class DomainErrors
         public static readonly Error NotOwner =
             Error.Forbidden("Task.NotOwner", "Only the customer who posted the task can do this.");
 
+        public static readonly Error NotVisible =
+            Error.Forbidden("Task.NotVisible", "Only the customer, contractors with an offer or bid, and (while bidding is open) contractors can see this task.");
+
         public static readonly Error TitleRequired =
             Error.Validation("Task.TitleRequired", "Title is required.");
 
