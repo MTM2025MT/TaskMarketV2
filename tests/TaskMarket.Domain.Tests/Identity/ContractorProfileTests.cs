@@ -11,7 +11,7 @@ public class ContractorProfileTests
 
     private static ContractorProfile Submitted()
     {
-        var profile = ContractorProfile.Submit(AccountId, "Bob the Builder", "+1 555 0100", "Plumbing", Now).Value;
+        var profile = ContractorProfile.Submit(AccountId, "Bob the Builder", "+1 555 0100", "Plumbing", "Springfield", [1], Now).Value;
         profile.ClearDomainEvents();
         return profile;
     }
@@ -44,7 +44,7 @@ public class ContractorProfileTests
     [Fact]
     public void Given_no_profile_When_SubmitContractorProfile_Then_ProfileSubmitted()
     {
-        var result = ContractorProfile.Submit(AccountId, "  Bob  ", "+1 555 0100", null, Now);
+        var result = ContractorProfile.Submit(AccountId, "  Bob  ", "+1 555 0100", null, " Springfield ", [1, 2, 2], Now);
 
         var profile = result.Value;
         var evt = profile.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ProfileSubmitted>();
@@ -52,17 +52,21 @@ public class ContractorProfileTests
         evt.UserAccountId.ShouldBe(AccountId);
         profile.Status.ShouldBe(ContractorProfileStatus.Submitted);
         profile.DisplayName.ShouldBe("Bob");
+        profile.City.ShouldBe("Springfield");
+        profile.CategoryIds.ShouldBe([1, 2]);
         profile.IsAvailableForMatching.ShouldBeFalse();
     }
 
     [Fact]
     public void Given_missing_details_When_SubmitContractorProfile_Then_validation_errors()
     {
-        var result = ContractorProfile.Submit(AccountId, " ", "", null, Now);
+        var result = ContractorProfile.Submit(AccountId, " ", "", null, " ", [], Now);
 
         result.IsError.ShouldBeTrue();
         result.Errors.ShouldContain(DomainErrors.ContractorProfile.DisplayNameRequired);
         result.Errors.ShouldContain(DomainErrors.ContractorProfile.PhoneNumberRequired);
+        result.Errors.ShouldContain(DomainErrors.ContractorProfile.CityRequired);
+        result.Errors.ShouldContain(DomainErrors.ContractorProfile.SkillsRequired);
     }
 
     // 0.7 -> 0.5: contractor may resubmit after rejection
@@ -71,13 +75,15 @@ public class ContractorProfileTests
     {
         var profile = Rejected();
 
-        var result = profile.Resubmit("Bob", "+1 555 0199", "Clear document attached", Now.AddDays(1));
+        var result = profile.Resubmit("Bob", "+1 555 0199", "Clear document attached", "Shelbyville", [3], Now.AddDays(1));
 
         result.IsError.ShouldBeFalse();
         profile.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ProfileSubmitted>();
         profile.Status.ShouldBe(ContractorProfileStatus.Submitted);
         profile.RejectionReason.ShouldBeNull();
         profile.PhoneNumber.ShouldBe("+1 555 0199");
+        profile.City.ShouldBe("Shelbyville");
+        profile.CategoryIds.ShouldBe([3]);
     }
 
     [Theory]
@@ -93,7 +99,7 @@ public class ContractorProfileTests
             _ => Active(),
         };
 
-        var result = profile.Resubmit("Bob", "+1 555 0100", null, Now);
+        var result = profile.Resubmit("Bob", "+1 555 0100", null, "Springfield", [1], Now);
 
         result.FirstError.ShouldBe(DomainErrors.ContractorProfile.CannotResubmit);
         profile.DomainEvents.ShouldBeEmpty();

@@ -110,7 +110,7 @@ public sealed class IdempotencyTests(TaskMarketApiFactory factory)
         var email = TaskMarketApiFactory.NewEmail("idem");
         await factory.RegisterAndConfirmAsync(contractor, email);
         await factory.LoginAsync(contractor, email);
-        var submit = await contractor.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("Ida", "+1 555 0110", null));
+        var submit = await contractor.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("Ida", "+1 555 0110", null, "Springfield", [1]));
         var profileId = (await submit.Content.ReadFromJsonAsync<SubmitContractorProfileResponse>())!.ContractorProfileId;
 
         var admin = factory.CreateHttpsClient();

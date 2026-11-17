@@ -24,7 +24,7 @@ public sealed class ContractorFlowTests(TaskMarketApiFactory factory)
 
         // 0.5 SubmitContractorProfile
         var submit = await contractor.PostAsJsonAsync("/api/contractor-profiles",
-            new SubmitContractorProfileRequest("Bob Builder", "+1 555 0100", "Plumbing and tiling"));
+            new SubmitContractorProfileRequest("Bob Builder", "+1 555 0100", "Plumbing and tiling", "Springfield", [1]));
         submit.StatusCode.ShouldBe(HttpStatusCode.Created);
         var profileId = (await submit.Content.ReadFromJsonAsync<SubmitContractorProfileResponse>())!.ContractorProfileId;
 
@@ -70,7 +70,7 @@ public sealed class ContractorFlowTests(TaskMarketApiFactory factory)
         await factory.RegisterAndConfirmAsync(contractor, email);
         await factory.LoginAsync(contractor, email);
         var submit = await contractor.PostAsJsonAsync("/api/contractor-profiles",
-            new SubmitContractorProfileRequest("Rita", "+1 555 0101", null));
+            new SubmitContractorProfileRequest("Rita", "+1 555 0101", null, "Springfield", [1]));
         var profileId = (await submit.Content.ReadFromJsonAsync<SubmitContractorProfileResponse>())!.ContractorProfileId;
 
         var admin = factory.CreateHttpsClient();
@@ -87,12 +87,12 @@ public sealed class ContractorFlowTests(TaskMarketApiFactory factory)
 
         // Submitting while Rejected = resubmission; same profile back to Submitted
         var resubmit = await contractor.PostAsJsonAsync("/api/contractor-profiles",
-            new SubmitContractorProfileRequest("Rita", "+1 555 0102", "Clear ID attached"));
+            new SubmitContractorProfileRequest("Rita", "+1 555 0102", "Clear ID attached", "Springfield", [1]));
         resubmit.StatusCode.ShouldBe(HttpStatusCode.Created);
         (await resubmit.Content.ReadFromJsonAsync<SubmitContractorProfileResponse>())!.ContractorProfileId.ShouldBe(profileId);
 
         // Submitting again while Submitted is refused
-        (await contractor.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("Rita", "+1 555 0102", null)))
+        (await contractor.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("Rita", "+1 555 0102", null, "Springfield", [1])))
             .StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
         (await admin.PostAsync($"/api/admin/contractor-profiles/{profileId}/verify", null)).StatusCode.ShouldBe(HttpStatusCode.NoContent);
@@ -105,7 +105,7 @@ public sealed class ContractorFlowTests(TaskMarketApiFactory factory)
     {
         var client = factory.CreateHttpsClient();
 
-        var response = await client.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("X", "1", null));
+        var response = await client.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("X", "1", null, "Springfield", [1]));
 
         response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }

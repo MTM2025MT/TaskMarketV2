@@ -9,8 +9,13 @@ using TaskMarket.Domain.Identity;
 namespace TaskMarket.Application.Identity.Commands;
 
 /// <summary>0.5 Contractor SubmitContractorProfile -> ProfileSubmitted (first time, or resubmit after rejection).</summary>
-public sealed record SubmitContractorProfile(Guid UserAccountId, string DisplayName, string PhoneNumber, string? Bio)
-    : ICommand<ErrorOr<SubmitContractorProfileResult>>;
+public sealed record SubmitContractorProfile(
+    Guid UserAccountId,
+    string DisplayName,
+    string PhoneNumber,
+    string? Bio,
+    string City,
+    IReadOnlyList<int> CategoryIds) : ICommand<ErrorOr<SubmitContractorProfileResult>>;
 
 public sealed record SubmitContractorProfileResult(Guid ContractorProfileId);
 
@@ -22,6 +27,8 @@ public sealed class SubmitContractorProfileValidator : AbstractValidator<SubmitC
         RuleFor(x => x.DisplayName).NotEmpty().MaximumLength(100);
         RuleFor(x => x.PhoneNumber).NotEmpty().MaximumLength(30);
         RuleFor(x => x.Bio).MaximumLength(1000);
+        RuleFor(x => x.City).NotEmpty().MaximumLength(100);
+        RuleFor(x => x.CategoryIds).NotEmpty().Must(ids => ids.Count <= 20).WithMessage("At most 20 categories.");
     }
 }
 
@@ -49,7 +56,8 @@ public sealed class SubmitContractorProfileHandler(
         var existing = await profiles.GetByUserAccountIdAsync(account.Id, cancellationToken);
         if (existing is not null)
         {
-            var resubmitted = existing.Resubmit(command.DisplayName, command.PhoneNumber, command.Bio, now);
+            var resubmitted = existing.Resubmit(
+                command.DisplayName, command.PhoneNumber, command.Bio, command.City, command.CategoryIds, now);
             if (resubmitted.IsError)
             {
                 return resubmitted.Errors;
@@ -59,7 +67,8 @@ public sealed class SubmitContractorProfileHandler(
             return new SubmitContractorProfileResult(existing.Id);
         }
 
-        var submitted = ContractorProfile.Submit(account.Id, command.DisplayName, command.PhoneNumber, command.Bio, now);
+        var submitted = ContractorProfile.Submit(
+            account.Id, command.DisplayName, command.PhoneNumber, command.Bio, command.City, command.CategoryIds, now);
         if (submitted.IsError)
         {
             return submitted.Errors;

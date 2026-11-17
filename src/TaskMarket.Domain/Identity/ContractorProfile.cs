@@ -13,14 +13,20 @@ public enum ContractorProfileStatus
 
 /// <summary>
 /// Contractor profile attached to a UserAccount (spec rows 0.5 to 0.8).
-/// City, skills and categories are added in Phase 2; penalties and suspension in Phase 4.
+/// City and skills (service category ids) were added in Phase 2; penalties and suspension come in Phase 4.
 /// </summary>
 public sealed class ContractorProfile : AggregateRoot<Guid>
 {
+    private List<int> _categoryIds = [];
+
     public Guid UserAccountId { get; private set; }
     public string DisplayName { get; private set; } = null!;
     public string PhoneNumber { get; private set; } = null!;
     public string? Bio { get; private set; }
+    public string City { get; private set; } = null!;
+
+    /// <summary>Skills: the service categories the contractor works in.</summary>
+    public IReadOnlyList<int> CategoryIds => _categoryIds;
     public ContractorProfileStatus Status { get; private set; }
     public DateTime SubmittedAtUtc { get; private set; }
     public DateTime? VerifiedAtUtc { get; private set; }
@@ -36,34 +42,43 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
 
     /// <summary>0.5 SubmitContractorProfile -> ProfileSubmitted (first submission).</summary>
     public static ErrorOr<ContractorProfile> Submit(
-        Guid userAccountId, string displayName, string phoneNumber, string? bio, DateTime nowUtc)
+        Guid userAccountId,
+        string displayName,
+        string phoneNumber,
+        string? bio,
+        string city,
+        IEnumerable<int> categoryIds,
+        DateTime nowUtc)
     {
-        var errors = ValidateDetails(displayName, phoneNumber);
+        var skills = categoryIds.Distinct().ToList();
+        var errors = ValidateDetails(displayName, phoneNumber, city, skills);
         if (errors.Count > 0)
         {
             return errors;
         }
 
         var profile = new ContractorProfile { Id = Guid.NewGuid(), UserAccountId = userAccountId };
-        profile.ApplySubmission(displayName, phoneNumber, bio, nowUtc);
+        profile.ApplySubmission(displayName, phoneNumber, bio, city, skills, nowUtc);
         return profile;
     }
 
     /// <summary>0.5 SubmitContractorProfile again after a 0.7 rejection -> ProfileSubmitted.</summary>
-    public ErrorOr<Success> Resubmit(string displayName, string phoneNumber, string? bio, DateTime nowUtc)
+    public ErrorOr<Success> Resubmit(
+        string displayName, string phoneNumber, string? bio, string city, IEnumerable<int> categoryIds, DateTime nowUtc)
     {
         if (Status != ContractorProfileStatus.Rejected)
         {
             return DomainErrors.ContractorProfile.CannotResubmit;
         }
 
-        var errors = ValidateDetails(displayName, phoneNumber);
+        var skills = categoryIds.Distinct().ToList();
+        var errors = ValidateDetails(displayName, phoneNumber, city, skills);
         if (errors.Count > 0)
         {
             return errors;
         }
 
-        ApplySubmission(displayName, phoneNumber, bio, nowUtc);
+        ApplySubmission(displayName, phoneNumber, bio, city, skills, nowUtc);
         return Result.Success;
     }
 
@@ -120,11 +135,14 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         return Result.Success;
     }
 
-    private void ApplySubmission(string displayName, string phoneNumber, string? bio, DateTime nowUtc)
+    private void ApplySubmission(
+        string displayName, string phoneNumber, string? bio, string city, List<int> categoryIds, DateTime nowUtc)
     {
         DisplayName = displayName.Trim();
         PhoneNumber = phoneNumber.Trim();
         Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
+        City = city.Trim();
+        _categoryIds = categoryIds;
         Status = ContractorProfileStatus.Submitted;
         SubmittedAtUtc = nowUtc;
         VerifiedAtUtc = null;
@@ -133,7 +151,7 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         AddDomainEvent(new ProfileSubmitted(Id, UserAccountId) { OccurredOnUtc = nowUtc });
     }
 
-    private static List<Error> ValidateDetails(string displayName, string phoneNumber)
+    private static List<Error> ValidateDetails(string displayName, string phoneNumber, string city, List<int> categoryIds)
     {
         var errors = new List<Error>();
         if (string.IsNullOrWhiteSpace(displayName))
@@ -144,6 +162,16 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         if (string.IsNullOrWhiteSpace(phoneNumber))
         {
             errors.Add(DomainErrors.ContractorProfile.PhoneNumberRequired);
+        }
+
+        if (string.IsNullOrWhiteSpace(city))
+        {
+            errors.Add(DomainErrors.ContractorProfile.CityRequired);
+        }
+
+        if (categoryIds.Count == 0)
+        {
+            errors.Add(DomainErrors.ContractorProfile.SkillsRequired);
         }
 
         return errors;
