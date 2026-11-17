@@ -1,0 +1,39 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
+using TaskMarket.Domain.Identity;
+using TaskMarket.Infrastructure.Identity;
+using TaskMarket.Infrastructure.Persistence.Outbox;
+
+namespace TaskMarket.Infrastructure.Persistence;
+
+/// <summary>The single DbContext for all modules (spec section 4).</summary>
+public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
+    : IdentityDbContext<ApplicationUser, IdentityRole<int>, int>(options)
+{
+    public DbSet<UserAccount> UserAccounts => Set<UserAccount>();
+    public DbSet<ContractorProfile> ContractorProfiles => Set<ContractorProfile>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+    public DbSet<OutboxMessageConsumer> OutboxMessageConsumers => Set<OutboxMessageConsumer>();
+    public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+
+    protected override void OnModelCreating(ModelBuilder builder)
+    {
+        base.OnModelCreating(builder);
+        builder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
+
+        // DeleteBehavior.Restrict for every relationship owned by our own entities (Identity tables keep their defaults).
+        foreach (var foreignKey in builder.Model.GetEntityTypes()
+                     .Where(e => e.ClrType.Namespace?.StartsWith("TaskMarket", StringComparison.Ordinal) == true)
+                     .SelectMany(e => e.GetForeignKeys()))
+        {
+            foreignKey.DeleteBehavior = DeleteBehavior.Restrict;
+        }
+    }
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // Money is decimal(18,2) everywhere.
+        configurationBuilder.Properties<decimal>().HavePrecision(18, 2);
+    }
+}

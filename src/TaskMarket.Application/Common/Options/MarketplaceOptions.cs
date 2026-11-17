@@ -1,0 +1,53 @@
+namespace TaskMarket.Application.Common.Options;
+
+/// <summary>
+/// Spec section 10. Values come from configuration section "Marketplace" only; they are placeholders and
+/// must never be hard-coded.
+/// </summary>
+public sealed class MarketplaceOptions
+{
+    public const string SectionName = "Marketplace";
+
+    public TimeSpan OfferResponseTimeout { get; init; }
+    public TimeSpan BiddingWindow { get; init; }
+    public TimeSpan PaymentWindow { get; init; }
+    public TimeSpan NoShowGracePeriod { get; init; }
+    public TimeSpan AutoApproveAfter { get; init; }
+    public TimeSpan DisputeWindowAfterRejection { get; init; }
+    public int MaxRevisions { get; init; }
+    public TimeSpan CancellationFreeBefore { get; init; }
+    public decimal CancellationFeePercent { get; init; }
+    public decimal PlatformFeePercent { get; init; }
+    public decimal ContractorFineAmount { get; init; }
+    public decimal NoShowDiscountCreditAmount { get; init; }
+    public int PayoutMaxRetries { get; init; }
+    public PenaltyLadderOptions PenaltyLadder { get; init; } = new();
+
+    public bool IsValid() =>
+        OfferResponseTimeout > TimeSpan.Zero
+        && BiddingWindow > TimeSpan.Zero
+        && PaymentWindow > TimeSpan.Zero
+        && NoShowGracePeriod > TimeSpan.Zero
+        && AutoApproveAfter > TimeSpan.Zero
+        && DisputeWindowAfterRejection > TimeSpan.Zero
+        && MaxRevisions > 0
+        && CancellationFreeBefore >= TimeSpan.Zero
+        && CancellationFeePercent is >= 0 and <= 100
+        && PlatformFeePercent is >= 0 and <= 100
+        && ContractorFineAmount >= 0
+        && NoShowDiscountCreditAmount >= 0
+        && PayoutMaxRetries >= 0
+        && PenaltyLadder.IsValid();
+}
+
+/// <summary>Penalty ladder: 1 = warning, 2..5 = fine, 6 = suspension.</summary>
+public sealed class PenaltyLadderOptions
+{
+    public int WarningAt { get; init; }
+    public int FineFrom { get; init; }
+    public int FineTo { get; init; }
+    public int SuspensionAt { get; init; }
+
+    public bool IsValid() =>
+        WarningAt > 0 && FineFrom > WarningAt && FineTo >= FineFrom && SuspensionAt > FineTo;
+}

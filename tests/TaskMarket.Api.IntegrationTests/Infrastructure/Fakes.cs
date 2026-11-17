@@ -1,0 +1,69 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using Mediator;
+using TaskMarket.Application.Common.Abstractions;
+
+namespace TaskMarket.Api.IntegrationTests.Infrastructure;
+
+/// <summary>Real time plus an adjustable offset, so tests can move past deadlines.</summary>
+public sealed class FakeClock : IClock
+{
+    public TimeSpan Offset { get; set; }
+
+    public DateTime UtcNow => DateTime.UtcNow + Offset;
+
+    public void Advance(TimeSpan by) => Offset += by;
+
+    public void Reset() => Offset = TimeSpan.Zero;
+}
+
+/// <summary>Captures emails instead of sending them.</summary>
+public sealed partial class FakeEmailSender : IEmailSender
+{
+    private readonly ConcurrentQueue<EmailMessage> _sent = new();
+
+    public IReadOnlyList<EmailMessage> Sent => _sent.ToList();
+
+    public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
+    {
+        _sent.Enqueue(message);
+        return Task.CompletedTask;
+    }
+
+    public IReadOnlyList<EmailMessage> SentTo(string email) =>
+        _sent.Where(m => string.Equals(m.To, email, StringComparison.OrdinalIgnoreCase)).ToList();
+
+    /// <summary>Extracts accountId and token from the last verification email sent to <paramref name="email"/>.</summary>
+    public (Guid AccountId, string Token) LastVerificationLink(string email)
+    {
+        var message = SentTo(email).LastOrDefault()
+            ?? throw new InvalidOperationException($"No email was sent to {email}.");
+        var match = LinkRegex().Match(message.TextBody);
+        if (!match.Success)
+        {
+            throw new InvalidOperationException("No verification link in email: " + message.TextBody);
+        }
+
+        return (Guid.Parse(match.Groups["id"].Value), match.Groups["token"].Value);
+    }
+
+    [GeneratedRegex(@"accountId=(?<id>[0-9a-fA-F-]{36})&token=(?<token>[A-Za-z0-9_\-]+)")]
+    private static partial Regex LinkRegex();
+}
+
+/// <summary>Records scheduled System commands (no Hangfire in tests).</summary>
+public sealed class FakeJobScheduler : IJobScheduler
+{
+    public ConcurrentQueue<(object Command, DateTime RunAtUtc)> Scheduled { get; } = new();
+
+    public string Schedule<TCommand>(TCommand command, DateTime runAtUtc)
+        where TCommand : IBaseCommand
+    {
+        Scheduled.Enqueue((command, runAtUtc));
+        return Guid.NewGuid().ToString();
+    }
+
+    public void Cancel(string jobId)
+    {
+    }
+}
