@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -20,12 +21,21 @@ namespace TaskMarket.Api.IntegrationTests.Infrastructure;
 public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     public const string AdminEmail = "admin@taskmarket.test";
-    public const string AdminPassword = "Admin-Passw0rd!";
     public const string DefaultPassword = "Passw0rd!";
 
+    /// <summary>Generated per test run, so no credential-like literal lives in the repository.</summary>
+    public static readonly string AdminPassword = $"Adm1n-{Guid.NewGuid():N}!";
+
+    /// <summary>Generated per test run (>= 32 bytes, as JwtOptions requires).</summary>
+    private static readonly string JwtSigningKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
+
+    /// <summary>
+    /// LocalDB by default. CI sets TASKMARKET_TEST_CONNECTION to the SQL Server 2022 service container.
+    /// </summary>
     private static readonly string ConnectionString =
-        Environment.GetEnvironmentVariable("TASKMARKET_TEST_CONNECTION")
-        ?? "Server=(localdb)\\MSSQLLocalDB;Database=TaskMarket_IntegrationTests;Trusted_Connection=True;TrustServerCertificate=True";
+        Environment.GetEnvironmentVariable("TASKMARKET_TEST_CONNECTION") is { Length: > 0 } fromEnvironment
+            ? fromEnvironment
+            : "Server=(localdb)\\MSSQLLocalDB;Database=TaskMarket_IntegrationTests;Trusted_Connection=True;TrustServerCertificate=True";
 
     public FakeClock Clock { get; } = new();
     public FakeEmailSender Emails { get; } = new();
@@ -37,7 +47,7 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
         builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
         builder.UseSetting("Database:MigrateOnStartup", "true");
         builder.UseSetting("Hangfire:Enabled", "false");
-        builder.UseSetting("Jwt:SigningKey", "integration-tests-signing-key-not-a-real-secret-0123456789");
+        builder.UseSetting("Jwt:SigningKey", JwtSigningKey);
         builder.UseSetting("Seed:Admin:Email", AdminEmail);
         builder.UseSetting("Seed:Admin:Password", AdminPassword);
 

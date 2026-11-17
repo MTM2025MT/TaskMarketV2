@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel older runs on the same branch / pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  build-and-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: ${{ secrets.CI_SQL_PASSWORD }}
+          MSSQL_PID: Developer
+        ports:
+          - 1433:1433
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Check CI_SQL_PASSWORD secret
+        env:
+          SA_PASSWORD: ${{ secrets.CI_SQL_PASSWORD }}
+        run: |
+          if [ -z "$SA_PASSWORD" ]; then
+            echo "::error::Repository secret CI_SQL_PASSWORD is not set (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - name: Set up .NET (version from global.json)
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Packages.props', 'Directory.Build.props', '**/*.csproj') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore TaskMarket.sln
+
+      - name: Fail on vulnerable NuGet packages
+        run: |
+          dotnet list TaskMarket.sln package --vulnerable --include-transitive 2>&1 | tee vulnerable-packages.txt
+          if grep -qi "has the following vulnerable packages" vulnerable-packages.txt; then
+            echo "::error::Vulnerable NuGet packages found (see the list above)."
+            exit 1
+          fi
+
+      - name: Build (Release, warnings as errors)
+        run: dotnet build TaskMarket.sln --configuration Release --no-restore -p:TreatWarningsAsErrors=true
+
+      - name: Verify formatting
+        run: dotnet format TaskMarket.sln --verify-no-changes --no-restore --verbosity minimal
+
+      - name: Domain tests
+        run: >
+          dotnet test tests/TaskMarket.Domain.Tests/TaskMarket.Domain.Tests.csproj
+          --configuration Release --no-build
+          --logger "trx;LogFileName=domain-tests.trx"
+          --results-directory TestResults/Domain
+          --collect "XPlat Code Coverage"
+
+      - name: Wait for SQL Server
+        run: |
+          for attempt in $(seq 1 60); do
+            # The password is read from the container's own environment, not passed on the host command line.
+            if docker exec "${{ job.services.sql.id }}" sh -c \
+                '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q "SELECT 1" -b -o /dev/null'; then
+              echo "SQL Server is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::SQL Server did not become ready."
+          docker logs "${{ job.services.sql.id }}"
+          exit 1
+
+      - name: Integration tests (SQL Server 2022 container)
+        env:
+          TASKMARKET_TEST_CONNECTION: Server=localhost,1433;Database=TaskMarket_IntegrationTests;User Id=sa;Password=${{ secrets.CI_SQL_PASSWORD }};TrustServerCertificate=True;Encrypt=True
+        run: >
+          dotnet test tests/TaskMarket.Api.IntegrationTests/TaskMarket.Api.IntegrationTests.csproj
+          --configuration Release --no-build
+          --logger "trx;LogFileName=integration-tests.trx"
+          --results-directory TestResults/Integration
+          --collect "XPlat Code Coverage"
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults/**/*.trx
+          if-no-files-found: warn
+
+      - name: Upload code coverage
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: code-coverage
+          path: TestResults/**/coverage.cobertura.xml
+          if-no-files-found: warn
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out (full history)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: false
