@@ -115,8 +115,6 @@ expire offers and close bidding, and an unhired task returns to draft.
 - **Branch protection on `main` skipped**: the repo is private on the GitHub Free plan, where branch protection
   and rulesets are not available. Needs GitHub Pro or a public repo. Steps are in the CI hand-over
   (require `Build and test` + `Secret scan (gitleaks)`, require PRs, block force pushes).
-- **`gh auth setup-git` not run yet**: since the repo went private, git in Claude's terminal cannot use the
-  VS Code credential helper. Run `gh auth setup-git` once so plain `git pull`/`git push` work everywhere.
 - Swagger UI is not covered by automated tests (only mapped in Development); checked manually.
 - Test projects are on xunit v2 with `xunit.runner.visualstudio` 4.x (which targets xunit v3). Works today
   (all tests discovered); consider migrating to xunit v3.

@@ -147,8 +147,7 @@ rebased and re-tested first.
 
 **D-033 · 2026-11-17 · Use the GitHub CLI as git credential helper (`gh auth setup-git`)**
 Reason: the repo is private; the default helper in Claude's terminal cannot reach VS Code's credential socket.
-Status: recommended, **not applied yet** (git config still uses `manager`). Until then, git commands in Claude's
-terminal pass `gh auth git-credential` as a one-off helper.
+Status: **applied** (owner ran `gh auth setup-git` on 2026-11-17). Plain `git push`/`git pull` now work.
 
 **D-034 · 2026-11-17 · Branch protection on `main` skipped for now**
 Reason: the repo is private on the GitHub Free plan, where branch protection and rulesets are unavailable.
