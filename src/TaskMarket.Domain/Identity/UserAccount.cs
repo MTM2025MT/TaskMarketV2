@@ -11,6 +11,12 @@ public sealed class UserAccount : AggregateRoot<Guid>
 {
     public int IdentityUserId { get; private set; }
     public string Email { get; private set; } = null!;
+    public string FirstName { get; private set; } = null!;
+    public string LastName { get; private set; } = null!;
+
+    /// <summary>Required on registration (D-053); null only for seeded accounts. Shown to a contractor only after hire.</summary>
+    public string? PhoneNumber { get; private set; }
+
     public DateTime RegisteredAtUtc { get; private set; }
     public bool IsConfirmed { get; private set; }
     public DateTime? ConfirmedAtUtc { get; private set; }
@@ -18,16 +24,27 @@ public sealed class UserAccount : AggregateRoot<Guid>
 
     private UserAccount() { } // EF Core
 
-    /// <summary>0.1 RegisterAccount -> AccountRegistered.</summary>
-    public static UserAccount Register(int identityUserId, string email, DateTime nowUtc)
+    /// <summary>0.1 RegisterAccount -> AccountRegistered. First name, last name and phone are required (D-052, D-053).</summary>
+    public static ErrorOr<UserAccount> Register(
+        int identityUserId, string email, string firstName, string lastName, string phoneNumber, DateTime nowUtc)
     {
+        var errors = ValidateDetails(firstName, lastName, phoneNumber);
+        if (errors.Count > 0)
+        {
+            return errors;
+        }
+
         var account = new UserAccount
         {
             Id = Guid.NewGuid(),
             IdentityUserId = identityUserId,
             Email = email,
+            FirstName = firstName.Trim(),
+            LastName = lastName.Trim(),
+            PhoneNumber = phoneNumber.Trim(),
             RegisteredAtUtc = nowUtc,
         };
+        account.MarkCreated(nowUtc);
 
         account.AddDomainEvent(new AccountRegistered(account.Id, identityUserId, email) { OccurredOnUtc = nowUtc });
         return account;
@@ -37,15 +54,24 @@ public sealed class UserAccount : AggregateRoot<Guid>
     /// Creates an already confirmed account without raising events. Used only by startup seeding
     /// (the Admin account), never by user commands.
     /// </summary>
-    public static UserAccount CreatePreconfirmed(int identityUserId, string email, DateTime nowUtc) => new()
+    public static UserAccount CreatePreconfirmed(
+        int identityUserId, string email, string firstName, string lastName, string? phoneNumber, DateTime nowUtc)
     {
-        Id = Guid.NewGuid(),
-        IdentityUserId = identityUserId,
-        Email = email,
-        RegisteredAtUtc = nowUtc,
-        IsConfirmed = true,
-        ConfirmedAtUtc = nowUtc,
-    };
+        var account = new UserAccount
+        {
+            Id = Guid.NewGuid(),
+            IdentityUserId = identityUserId,
+            Email = email,
+            FirstName = firstName,
+            LastName = lastName,
+            PhoneNumber = phoneNumber,
+            RegisteredAtUtc = nowUtc,
+            IsConfirmed = true,
+            ConfirmedAtUtc = nowUtc,
+        };
+        account.MarkCreated(nowUtc);
+        return account;
+    }
 
     public bool HasValidVerificationToken(DateTime nowUtc) =>
         VerificationTokenExpiresAtUtc is { } expiresAt && nowUtc <= expiresAt;
@@ -81,6 +107,43 @@ public sealed class UserAccount : AggregateRoot<Guid>
         VerificationTokenExpiresAtUtc = null;
         AddDomainEvent(new UserConfirmed(Id) { OccurredOnUtc = nowUtc });
         return Result.Success;
+    }
+
+    /// <summary>UpdateMyAccount -> UserAccountUpdated (D-061, not in spec section 7).</summary>
+    public ErrorOr<Success> UpdateDetails(string firstName, string lastName, string phoneNumber, DateTime nowUtc)
+    {
+        var errors = ValidateDetails(firstName, lastName, phoneNumber);
+        if (errors.Count > 0)
+        {
+            return errors;
+        }
+
+        FirstName = firstName.Trim();
+        LastName = lastName.Trim();
+        PhoneNumber = phoneNumber.Trim();
+        AddDomainEvent(new UserAccountUpdated(Id) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    private static List<Error> ValidateDetails(string firstName, string lastName, string phoneNumber)
+    {
+        var errors = new List<Error>();
+        if (string.IsNullOrWhiteSpace(firstName))
+        {
+            errors.Add(DomainErrors.UserAccount.FirstNameRequired);
+        }
+
+        if (string.IsNullOrWhiteSpace(lastName))
+        {
+            errors.Add(DomainErrors.UserAccount.LastNameRequired);
+        }
+
+        if (string.IsNullOrWhiteSpace(phoneNumber))
+        {
+            errors.Add(DomainErrors.UserAccount.PhoneNumberRequired);
+        }
+
+        return errors;
     }
 
     private ErrorOr<Success> IssueVerificationToken(DateTime expiresAtUtc, DateTime nowUtc)

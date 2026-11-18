@@ -9,7 +9,15 @@ using TaskMarket.Application.Identity.Queries;
 
 namespace TaskMarket.Api.Controllers;
 
-public sealed record SubmitContractorProfileRequest(string DisplayName, string PhoneNumber, string? Bio);
+public sealed record SubmitContractorProfileRequest(
+    string DisplayName,
+    string PhoneNumber,
+    string? Bio,
+    string City,
+    IReadOnlyList<int> CategoryIds,
+    IReadOnlyList<string> VerificationDocumentUrls);
+
+public sealed record UpdateContractorProfileRequest(string City, IReadOnlyList<int> CategoryIds, string? Bio, string PhoneNumber);
 public sealed record SubmitContractorProfileResponse(Guid ContractorProfileId);
 public sealed record RejectContractorIdentityRequest(string Reason);
 
@@ -23,11 +31,25 @@ public sealed class ContractorProfilesController(ISender sender) : ApiController
     public async Task<IActionResult> Submit(SubmitContractorProfileRequest request, CancellationToken cancellationToken)
     {
         var result = await sender.Send(
-            new SubmitContractorProfile(User.GetAccountId(), request.DisplayName, request.PhoneNumber, request.Bio),
+            new SubmitContractorProfile(
+                User.GetAccountId(), request.DisplayName, request.PhoneNumber, request.Bio, request.City, request.CategoryIds ?? [],
+                request.VerificationDocumentUrls ?? []),
             cancellationToken);
         return result.Match(
             ok => StatusCode(StatusCodes.Status201Created, new SubmitContractorProfileResponse(ok.ContractorProfileId)),
             Problem);
+    }
+
+    /// <summary>UpdateContractorProfile (D-057): city, skills, bio and phone of an active profile, no re-verification.</summary>
+    [HttpPut("me")]
+    [Authorize(Roles = Roles.Contractor)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Update(UpdateContractorProfileRequest request, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new UpdateContractorProfile(User.GetAccountId(), request.City, request.CategoryIds ?? [], request.Bio, request.PhoneNumber),
+            cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
     }
 
     [HttpGet("me")]

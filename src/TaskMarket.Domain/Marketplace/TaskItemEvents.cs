@@ -1,0 +1,44 @@
+using TaskMarket.Domain.Common;
+
+namespace TaskMarket.Domain.Marketplace;
+
+/// <summary>1.1 CreateTaskDraft.</summary>
+public sealed record TaskDraftCreated(Guid TaskId, Guid CustomerAccountId) : DomainEvent;
+
+/// <summary>UpdateTaskDraft (D-036, not in spec section 7).</summary>
+public sealed record TaskDraftUpdated(Guid TaskId) : DomainEvent;
+
+/// <summary>1.10 PublishTask (triggers P5, P6).</summary>
+public sealed record TaskPublished(
+    Guid TaskId,
+    Guid CustomerAccountId,
+    int CategoryId,
+    string City,
+    int BiddingRound,
+    DateTime BiddingEndsAtUtc) : DomainEvent;
+
+/// <summary>1.11 MatchContractors: the matched contractors are notified.</summary>
+public sealed record TaskMatchedWithContractors(
+    Guid TaskId,
+    int BiddingRound,
+    IReadOnlyList<Guid> ContractorProfileIds) : DomainEvent;
+
+/// <summary>
+/// 1.20 CloseBidding. <see cref="AcceptedBidId"/> is null when nobody was hired (then P9 returns the task to draft).
+/// </summary>
+public sealed record BiddingClosed(Guid TaskId, int BiddingRound, Guid? AcceptedBidId) : DomainEvent;
+
+/// <summary>1.22 ReturnTaskToDraft.</summary>
+public sealed record TaskReturnedToDraft(Guid TaskId) : DomainEvent;
+
+/// <summary>
+/// CancelTaskBeforeHire (D-051, not in spec section 7). <see cref="PreviousStatus"/> is Draft, OfferPending or Published;
+/// <see cref="EndedDirectOfferId"/> is the direct offer that was open, if any;
+/// <see cref="AffectedContractorAccountIds"/> are the contractors whose open offer or bid was ended or closed (D-062).
+/// </summary>
+public sealed record TaskCancelledBeforeHire(
+    Guid TaskId,
+    Guid CustomerAccountId,
+    string PreviousStatus,
+    Guid? EndedDirectOfferId,
+    IReadOnlyList<Guid> AffectedContractorAccountIds) : DomainEvent;

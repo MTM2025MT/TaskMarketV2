@@ -23,7 +23,7 @@ public sealed class IdempotencyTests(TaskMarketApiFactory factory)
     {
         var client = factory.CreateHttpsClient();
         var email = TaskMarketApiFactory.NewEmail("p1twice");
-        var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, TaskMarketApiFactory.DefaultPassword));
+        var register = await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, TaskMarketApiFactory.DefaultPassword));
         var accountId = (await register.Content.ReadFromJsonAsync<RegisterResponse>())!.UserAccountId;
         var evt = new AccountRegistered(accountId, 0, email);
 
@@ -38,7 +38,7 @@ public sealed class IdempotencyTests(TaskMarketApiFactory factory)
     {
         var client = factory.CreateHttpsClient();
         var email = TaskMarketApiFactory.NewEmail("outbox");
-        var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, TaskMarketApiFactory.DefaultPassword));
+        var register = await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, TaskMarketApiFactory.DefaultPassword));
         var accountId = (await register.Content.ReadFromJsonAsync<RegisterResponse>())!.UserAccountId;
         await factory.DrainOutboxAsync();
         factory.Emails.SentTo(email).Count.ShouldBe(1);
@@ -110,7 +110,7 @@ public sealed class IdempotencyTests(TaskMarketApiFactory factory)
         var email = TaskMarketApiFactory.NewEmail("idem");
         await factory.RegisterAndConfirmAsync(contractor, email);
         await factory.LoginAsync(contractor, email);
-        var submit = await contractor.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("Ida", "+1 555 0110", null));
+        var submit = await contractor.PostAsJsonAsync("/api/contractor-profiles", new SubmitContractorProfileRequest("Ida", "+1 555 0110", null, "Springfield", [1], TaskMarketApiFactory.TestDocuments));
         var profileId = (await submit.Content.ReadFromJsonAsync<SubmitContractorProfileResponse>())!.ContractorProfileId;
 
         var admin = factory.CreateHttpsClient();

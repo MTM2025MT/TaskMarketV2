@@ -18,6 +18,7 @@ builder.Services.AddMediator(options =>
 
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
+builder.Services.AddExceptionHandler<DatabaseConflictExceptionHandler>();
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi(options =>
 {

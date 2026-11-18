@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using ErrorOr;
+using Mediator;
 using TaskMarket.Api.Controllers;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Infrastructure.Jobs;
@@ -108,7 +110,7 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
     /// <summary>Registers, receives the verification email via P1, and confirms. Returns the account id.</summary>
     public async Task<Guid> RegisterAndConfirmAsync(HttpClient client, string email, string password = DefaultPassword)
     {
-        var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, password));
+        var register = await client.PostAsJsonAsync("/api/auth/register", TaskMarketApiFactory.Registration(email, password));
         register.EnsureSuccessStatusCode();
         await DrainOutboxAsync();
 
@@ -128,6 +130,80 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
     }
 
     public static string NewEmail(string prefix) => $"{prefix}-{Guid.NewGuid():N}@example.test";
+
+    /// <summary>Verification documents for test contractor profiles (D-054).</summary>
+    public static readonly string[] TestDocuments = ["https://docs.example/test-id.pdf"];
+
+    /// <summary>A registration with the required names and phone (D-052, D-053).</summary>
+    public static RegisterRequest Registration(string email, string password) =>
+        new(email, password, "Test", "Customer", "+1 555 0100");
+
+    /// <summary>A city no other test uses, so matching only sees this test's contractors.</summary>
+    public static string NewCity() => $"City-{Guid.NewGuid():N}"[..20];
+
+    /// <summary>
+    /// Sends every scheduled System command whose time has come (by <see cref="Clock"/>), as the Hangfire
+    /// ScheduledCommandJob would. Commands not yet due stay scheduled. Returns the results.
+    /// </summary>
+    public async Task<IReadOnlyList<(object Command, ErrorOr<Success> Result)>> RunDueJobsAsync()
+    {
+        var pending = new List<(object Command, DateTime RunAtUtc)>();
+        while (Jobs.Scheduled.TryDequeue(out var job))
+        {
+            pending.Add(job);
+        }
+
+        var results = new List<(object, ErrorOr<Success>)>();
+        foreach (var job in pending)
+        {
+            if (job.RunAtUtc > Clock.UtcNow)
+            {
+                Jobs.Scheduled.Enqueue(job);
+                continue;
+            }
+
+            using var scope = Services.CreateScope();
+            var result = await scope.ServiceProvider.GetRequiredService<ISender>().Send((ICommand<ErrorOr<Success>>)job.Command);
+            results.Add((job.Command, result));
+        }
+
+        return results;
+    }
+
+    /// <summary>A confirmed, logged-in account (every account has the Customer role).</summary>
+    public async Task<(HttpClient Client, Guid AccountId)> CreateCustomerAsync(string prefix = "customer")
+    {
+        var client = CreateHttpsClient();
+        var email = NewEmail(prefix);
+        var accountId = await RegisterAndConfirmAsync(client, email);
+        await LoginAsync(client, email);
+        return (client, accountId);
+    }
+
+    /// <summary>
+    /// A contractor taken through 0.5 -> 0.6 -> P2/0.8, logged in again so the token has the Contractor role.
+    /// </summary>
+    public async Task<(HttpClient Client, Guid AccountId, Guid ProfileId)> CreateActiveContractorAsync(
+        string city, int[] categoryIds, string prefix = "contractor")
+    {
+        var client = CreateHttpsClient();
+        var email = NewEmail(prefix);
+        var accountId = await RegisterAndConfirmAsync(client, email);
+        await LoginAsync(client, email);
+
+        var submit = await client.PostAsJsonAsync("/api/contractor-profiles",
+            new SubmitContractorProfileRequest(prefix, "+1 555 0100", null, city, categoryIds, TaskMarketApiFactory.TestDocuments));
+        submit.EnsureSuccessStatusCode();
+        var profileId = (await submit.Content.ReadFromJsonAsync<SubmitContractorProfileResponse>())!.ContractorProfileId;
+
+        var admin = CreateHttpsClient();
+        await LoginAsync(admin, AdminEmail, AdminPassword);
+        (await admin.PostAsync($"/api/admin/contractor-profiles/{profileId}/verify", null)).EnsureSuccessStatusCode();
+        await DrainOutboxAsync();
+
+        await LoginAsync(client, email); // new token with the Contractor role
+        return (client, accountId, profileId);
+    }
 
     private static AppDbContext CreateStandaloneDbContext() =>
         new(new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(ConnectionString).Options);

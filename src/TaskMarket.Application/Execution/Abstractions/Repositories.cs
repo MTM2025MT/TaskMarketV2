@@ -1,0 +1,13 @@
+using TaskMarket.Domain.Execution;
+
+namespace TaskMarket.Application.Execution.Abstractions;
+
+public interface IJobContractRepository
+{
+    /// <summary>The contract created from the accepted DirectOffer or Bid, if any (HireContractor idempotency).</summary>
+    Task<JobContract?> GetBySourceIdAsync(Guid sourceId, CancellationToken cancellationToken);
+
+    Task<bool> HasActiveForTaskAsync(Guid taskId, CancellationToken cancellationToken);
+
+    void Add(JobContract contract);
+}

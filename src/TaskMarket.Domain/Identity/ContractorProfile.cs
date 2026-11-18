@@ -13,14 +13,30 @@ public enum ContractorProfileStatus
 
 /// <summary>
 /// Contractor profile attached to a UserAccount (spec rows 0.5 to 0.8).
-/// City, skills and categories are added in Phase 2; penalties and suspension in Phase 4.
+/// City and skills (service category ids) were added in Phase 2; penalties and suspension come in Phase 4.
 /// </summary>
 public sealed class ContractorProfile : AggregateRoot<Guid>
 {
+    /// <summary>D-054.</summary>
+    public const int MaxVerificationDocuments = 10;
+
+    private readonly List<ContractorSkill> _skills = [];
+    private List<string> _verificationDocumentUrls = [];
+
     public Guid UserAccountId { get; private set; }
     public string DisplayName { get; private set; } = null!;
     public string PhoneNumber { get; private set; } = null!;
     public string? Bio { get; private set; }
+    public string City { get; private set; } = null!;
+
+    /// <summary>Skills: the service categories the contractor works in.</summary>
+    public IReadOnlyList<ContractorSkill> Skills => _skills;
+
+    /// <summary>The category ids of <see cref="Skills"/>, ascending.</summary>
+    public IReadOnlyList<int> CategoryIds => _skills.Select(s => s.CategoryId).OrderBy(id => id).ToList();
+
+    /// <summary>Identity documents for the Admin's verification (D-054): absolute http/https URLs.</summary>
+    public IReadOnlyList<string> VerificationDocumentUrls => _verificationDocumentUrls;
     public ContractorProfileStatus Status { get; private set; }
     public DateTime SubmittedAtUtc { get; private set; }
     public DateTime? VerifiedAtUtc { get; private set; }
@@ -36,34 +52,55 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
 
     /// <summary>0.5 SubmitContractorProfile -> ProfileSubmitted (first submission).</summary>
     public static ErrorOr<ContractorProfile> Submit(
-        Guid userAccountId, string displayName, string phoneNumber, string? bio, DateTime nowUtc)
+        Guid userAccountId,
+        string displayName,
+        string phoneNumber,
+        string? bio,
+        string city,
+        IEnumerable<int> categoryIds,
+        IEnumerable<string> verificationDocumentUrls,
+        DateTime nowUtc)
     {
-        var errors = ValidateDetails(displayName, phoneNumber);
+        var skills = categoryIds.Distinct().ToList();
+        var documents = verificationDocumentUrls.Select(u => u.Trim()).ToList();
+        var errors = ValidateDetails(displayName, phoneNumber, city, skills);
+        errors.AddRange(ValidateDocuments(documents));
         if (errors.Count > 0)
         {
             return errors;
         }
 
         var profile = new ContractorProfile { Id = Guid.NewGuid(), UserAccountId = userAccountId };
-        profile.ApplySubmission(displayName, phoneNumber, bio, nowUtc);
+        profile.MarkCreated(nowUtc);
+        profile.ApplySubmission(displayName, phoneNumber, bio, city, skills, documents, nowUtc);
         return profile;
     }
 
     /// <summary>0.5 SubmitContractorProfile again after a 0.7 rejection -> ProfileSubmitted.</summary>
-    public ErrorOr<Success> Resubmit(string displayName, string phoneNumber, string? bio, DateTime nowUtc)
+    public ErrorOr<Success> Resubmit(
+        string displayName,
+        string phoneNumber,
+        string? bio,
+        string city,
+        IEnumerable<int> categoryIds,
+        IEnumerable<string> verificationDocumentUrls,
+        DateTime nowUtc)
     {
         if (Status != ContractorProfileStatus.Rejected)
         {
             return DomainErrors.ContractorProfile.CannotResubmit;
         }
 
-        var errors = ValidateDetails(displayName, phoneNumber);
+        var skills = categoryIds.Distinct().ToList();
+        var documents = verificationDocumentUrls.Select(u => u.Trim()).ToList();
+        var errors = ValidateDetails(displayName, phoneNumber, city, skills);
+        errors.AddRange(ValidateDocuments(documents));
         if (errors.Count > 0)
         {
             return errors;
         }
 
-        ApplySubmission(displayName, phoneNumber, bio, nowUtc);
+        ApplySubmission(displayName, phoneNumber, bio, city, skills, documents, nowUtc);
         return Result.Success;
     }
 
@@ -120,11 +157,47 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         return Result.Success;
     }
 
-    private void ApplySubmission(string displayName, string phoneNumber, string? bio, DateTime nowUtc)
+    /// <summary>
+    /// UpdateContractorProfile (D-057, not in spec section 7) -> ContractorProfileUpdated.
+    /// Only an active profile; changes city, skills, bio and phone without a new verification.
+    /// </summary>
+    public ErrorOr<Success> Update(string city, IEnumerable<int> categoryIds, string? bio, string phoneNumber, DateTime nowUtc)
+    {
+        if (Status != ContractorProfileStatus.Active)
+        {
+            return DomainErrors.ContractorProfile.NotActive;
+        }
+
+        var skills = categoryIds.Distinct().ToList();
+        var errors = ValidateDetails(DisplayName, phoneNumber, city, skills);
+        if (errors.Count > 0)
+        {
+            return errors;
+        }
+
+        City = city.Trim();
+        SetSkills(skills);
+        Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
+        PhoneNumber = phoneNumber.Trim();
+        AddDomainEvent(new ContractorProfileUpdated(Id, UserAccountId) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    private void ApplySubmission(
+        string displayName,
+        string phoneNumber,
+        string? bio,
+        string city,
+        List<int> categoryIds,
+        List<string> verificationDocumentUrls,
+        DateTime nowUtc)
     {
         DisplayName = displayName.Trim();
         PhoneNumber = phoneNumber.Trim();
         Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
+        City = city.Trim();
+        SetSkills(categoryIds);
+        _verificationDocumentUrls = verificationDocumentUrls;
         Status = ContractorProfileStatus.Submitted;
         SubmittedAtUtc = nowUtc;
         VerifiedAtUtc = null;
@@ -133,7 +206,38 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         AddDomainEvent(new ProfileSubmitted(Id, UserAccountId) { OccurredOnUtc = nowUtc });
     }
 
-    private static List<Error> ValidateDetails(string displayName, string phoneNumber)
+    /// <summary>Keeps skills that stay, so only real changes reach the ContractorSkills table.</summary>
+    private void SetSkills(List<int> categoryIds)
+    {
+        _skills.RemoveAll(s => !categoryIds.Contains(s.CategoryId));
+        foreach (var categoryId in categoryIds.Where(id => _skills.All(s => s.CategoryId != id)))
+        {
+            _skills.Add(new ContractorSkill(Id, categoryId));
+        }
+    }
+
+    private static List<Error> ValidateDocuments(List<string> documentUrls)
+    {
+        var errors = new List<Error>();
+        if (documentUrls.Count == 0)
+        {
+            errors.Add(DomainErrors.ContractorProfile.VerificationDocumentsRequired);
+        }
+
+        if (documentUrls.Count > MaxVerificationDocuments)
+        {
+            errors.Add(DomainErrors.ContractorProfile.TooManyVerificationDocuments);
+        }
+
+        if (documentUrls.Any(u => !Urls.IsHttp(u)))
+        {
+            errors.Add(DomainErrors.ContractorProfile.InvalidVerificationDocumentUrl);
+        }
+
+        return errors;
+    }
+
+    private static List<Error> ValidateDetails(string displayName, string phoneNumber, string city, List<int> categoryIds)
     {
         var errors = new List<Error>();
         if (string.IsNullOrWhiteSpace(displayName))
@@ -144,6 +248,16 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         if (string.IsNullOrWhiteSpace(phoneNumber))
         {
             errors.Add(DomainErrors.ContractorProfile.PhoneNumberRequired);
+        }
+
+        if (string.IsNullOrWhiteSpace(city))
+        {
+            errors.Add(DomainErrors.ContractorProfile.CityRequired);
+        }
+
+        if (categoryIds.Count == 0)
+        {
+            errors.Add(DomainErrors.ContractorProfile.SkillsRequired);
         }
 
         return errors;

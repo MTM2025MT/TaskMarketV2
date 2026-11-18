@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Common.Security;
@@ -13,6 +14,7 @@ namespace TaskMarket.Infrastructure.Persistence;
 /// <summary>
 /// Applies migrations (when enabled), creates the roles and seeds the Admin account from configuration
 /// "Seed:Admin:Email" / "Seed:Admin:Password" (user-secrets or environment variables, never appsettings).
+/// In Development, optionally seeds demo data (D-047). Service categories are seeded by the migration.
 /// </summary>
 public static class DatabaseInitializer
 {
@@ -36,6 +38,13 @@ public static class DatabaseInitializer
             {
                 await roleManager.CreateAsync(new IdentityRole<int>(role));
             }
+        }
+
+        // D-047: Development-only demo data.
+        if (configuration.GetValue("Seed:DemoData:Enabled", false)
+            && provider.GetRequiredService<IHostEnvironment>().IsDevelopment())
+        {
+            await DemoDataSeeder.SeedAsync(provider, cancellationToken);
         }
 
         var adminEmail = configuration["Seed:Admin:Email"]?.Trim().ToLowerInvariant();
@@ -67,7 +76,7 @@ public static class DatabaseInitializer
         if (!await dbContext.UserAccounts.AnyAsync(a => a.IdentityUserId == admin.Id, cancellationToken))
         {
             var clock = provider.GetRequiredService<IClock>();
-            dbContext.UserAccounts.Add(UserAccount.CreatePreconfirmed(admin.Id, adminEmail, clock.UtcNow));
+            dbContext.UserAccounts.Add(UserAccount.CreatePreconfirmed(admin.Id, adminEmail, "TaskMarket", "Admin", null, clock.UtcNow));
             await dbContext.SaveChangesAsync(cancellationToken);
         }
     }

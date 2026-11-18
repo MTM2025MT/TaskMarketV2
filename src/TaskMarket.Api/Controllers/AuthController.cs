@@ -7,7 +7,7 @@ using TaskMarket.Application.Identity.Commands;
 
 namespace TaskMarket.Api.Controllers;
 
-public sealed record RegisterRequest(string Email, string Password);
+public sealed record RegisterRequest(string Email, string Password, string FirstName, string LastName, string PhoneNumber);
 public sealed record RegisterResponse(Guid UserAccountId);
 public sealed record ConfirmEmailRequest(Guid UserAccountId, string Token);
 public sealed record ResendVerificationRequest(string Email);
@@ -25,7 +25,7 @@ public sealed class AuthController(ISender sender) : ApiController
     [ProducesResponseType<RegisterResponse>(StatusCodes.Status201Created)]
     public async Task<IActionResult> Register(RegisterRequest request, CancellationToken cancellationToken)
     {
-        var result = await sender.Send(new RegisterAccount(request.Email, request.Password), cancellationToken);
+        var result = await sender.Send(new RegisterAccount(request.Email, request.Password, request.FirstName, request.LastName, request.PhoneNumber), cancellationToken);
         return result.Match(
             ok => StatusCode(StatusCodes.Status201Created, new RegisterResponse(ok.UserAccountId)),
             Problem);

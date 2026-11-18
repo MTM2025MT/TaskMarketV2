@@ -13,5 +13,6 @@
     <PackageReference Include="Hangfire.SqlServer" />
     <PackageReference Include="Hangfire.AspNetCore" />
     <PackageReference Include="MailKit" />
+    <PackageReference Include="Bogus" />
   </ItemGroup>
 </Project>
