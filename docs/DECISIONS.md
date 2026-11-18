@@ -370,3 +370,8 @@ name, last name, phone (null for the seeded Admin), roles and the contractor pro
 Roles are read from the database, so a new Contractor role shows here before the access token is refreshed; the token
 itself still needs a refresh to use it (D-010). Read model only, no command or event.
 
+**D-068 · 2026-11-18 · Phase PRs: merge commit, pinned to the tested commit**
+Reason: PR #5 was merged on the owner's instruction after CI passed on its last commit. A merge commit keeps the
+individual commits cited in PROGRESS.md; `--match-head-commit` merges only what CI tested. Dependency PRs stay squash
+merged (D-032).
+
