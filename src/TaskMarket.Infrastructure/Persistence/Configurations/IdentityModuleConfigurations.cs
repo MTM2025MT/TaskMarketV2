@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using TaskMarket.Domain.Identity;
 using TaskMarket.Infrastructure.Identity;
+using TaskMarket.Infrastructure.Persistence.ReferenceData;
 
 namespace TaskMarket.Infrastructure.Persistence.Configurations;
 
@@ -35,10 +36,19 @@ internal sealed class ContractorProfileConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.Bio).HasMaxLength(1000);
         builder.Property(x => x.RejectionReason).HasMaxLength(500);
         builder.Property(x => x.City).HasMaxLength(100).IsRequired();
-        builder.PrimitiveCollection(x => x.CategoryIds)
-            .HasField("_categoryIds")
-            .UsePropertyAccessMode(PropertyAccessMode.Field)
-            .IsRequired();
+        builder.OwnsMany(x => x.Skills, skills =>
+        {
+            skills.ToTable("ContractorSkills");
+            skills.WithOwner().HasForeignKey(s => s.ContractorProfileId);
+            skills.HasKey(s => new { s.ContractorProfileId, s.CategoryId });
+            skills.Property(s => s.CategoryId).ValueGeneratedNever();
+            skills.HasOne<ServiceCategory>().WithMany().HasForeignKey(s => s.CategoryId);
+
+            // Matching by category starts from this index (D-063).
+            skills.HasIndex(s => new { s.CategoryId, s.ContractorProfileId });
+        });
+        builder.Navigation(x => x.Skills).UsePropertyAccessMode(PropertyAccessMode.Field);
+        builder.Ignore(x => x.CategoryIds);
         builder.PrimitiveCollection(x => x.VerificationDocumentUrls)
             .HasField("_verificationDocumentUrls")
             .UsePropertyAccessMode(PropertyAccessMode.Field)

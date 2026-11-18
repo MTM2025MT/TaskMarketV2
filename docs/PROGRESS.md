@@ -2,7 +2,7 @@
 
 Source of truth: [TaskMarket-BUILD-SPEC.md](TaskMarket-BUILD-SPEC.md). Decisions not in the spec: [DECISIONS.md](DECISIONS.md).
 
-_Last updated: 2026-11-17_
+_Last updated: 2026-11-18_
 
 ## Status
 
@@ -11,12 +11,12 @@ _Last updated: 2026-11-17_
 | Phase 1 – Skeleton and identity (rows 0.1–0.8, P1, P2) | **Done** | `f11f429`, `d86eb92` (Swagger Authorize button) |
 | CI – GitHub Actions, gitleaks, Dependabot | **Done** | `74f5e8b`, `3d41b2a` |
 | Dependency updates (Dependabot PRs #1, #4, #3) | **Done** | `afec6ca`, `2345f52`, `2a831a5` |
-| Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9) | **Built + owner additions D-051…D-059 – awaiting owner approval** (PR #5, not merged) | branch `phase-2`: `3b129ee` (domain), `97e743c` (application + infrastructure), `3be2fc2` (API + tests + docs), owner additions |
+| Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9) | **Built + owner additions D-051…D-066 – awaiting owner approval** (PR #5, not merged) | branch `phase-2`: `3b129ee` (domain), `97e743c` (application + infrastructure), `3be2fc2` (API + tests + docs), `1b47b36` (owner additions), review changes |
 | Phase 3 – Payment and work happy path | Not started | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests: 124 domain + 54 integration, all green locally; CI on PR #5.
+Tests: 130 domain + 69 integration, all green locally; CI on PR #5.
 
 ## What was built
 
@@ -44,8 +44,8 @@ Tests: 124 domain + 54 integration, all green locally; CI on PR #5.
   P4 `ExpireDirectOfferPolicy` (timer), P5 `MatchContractorsPolicy`, P6 `CloseBiddingPolicy` (timer),
   P7 `HireContractorPolicy`, P8 `RejectOtherBidsPolicy`, P9 `ReturnTaskToDraftPolicy`; email notification handlers
   (D-046); §11 read models for this phase.
-- Infrastructure: EF mappings with rowversion and filtered unique indexes (D-043), owned negotiation rounds, JSON
-  columns for photos and skills, seeded `ServiceCategories`, repositories, read services, `EmailNotificationService`,
+- Infrastructure: EF mappings with rowversion and filtered unique indexes (D-043), owned negotiation rounds, a JSON
+  column for photos, a `ContractorSkills` table (D-063), seeded `ServiceCategories`, repositories, read services, `EmailNotificationService`,
   Bogus demo data (D-047), migration `Phase2Marketplace`.
 - API: controllers below; database conflicts → 409.
 - Smoke-tested once against a throwaway LocalDB database with Hangfire on: migration, demo seeding, matching emails,
@@ -58,6 +58,12 @@ Tests: 124 domain + 54 integration, all green locally; CI on PR #5.
   customer and the hired contractor (`TaskDto.private`) (D-053, D-055). Optional budget (D-056).
 - Contractor verification document URLs, shown to the Admin (D-054). UpdateContractorProfile after activation (D-057).
 - CreatedAtUtc/UpdatedAtUtc on every aggregate, every list newest first (D-058). Optional note on every round (D-059).
+
+**Phase 2 – owner review** (D-060 … D-066, migration `Phase2SkillsAndChat`)
+- HireContractor sets the task's date to the agreed date (D-060). UpdateMyAccount (D-061).
+- Contractors whose open offer or bid ended are emailed when a task is cancelled (D-062).
+- `ContractorSkills` table with an index; matching is a normal indexed query (D-063).
+- Chat commands load at most one message; ChatChannel no longer has a rowversion (D-064).
 
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
@@ -81,6 +87,7 @@ CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel) are never expo
 | POST | `/api/auth/refresh` | refresh cookie | – (rotates cookie) |
 | POST | `/api/auth/logout` | refresh cookie | – (revokes token) |
 | POST | `/api/auth/register` body | – | now also `firstName`, `lastName`, `phoneNumber` (D-052, D-053) |
+| PUT | `/api/accounts/me` | any logged-in user | UpdateMyAccount (D-061) |
 | POST | `/api/contractor-profiles` | any logged-in user | 0.5 SubmitContractorProfile (also resubmit); body has `city`, `categoryIds`, `verificationDocumentUrls` |
 | PUT | `/api/contractor-profiles/me` | Contractor | UpdateContractorProfile (D-057) |
 | GET | `/api/contractor-profiles/me` | any logged-in user | read model |
@@ -147,9 +154,8 @@ dotnet run --project src/TaskMarket.Api --launch-profile http
 - The `Phase2Marketplace` migration applies to an existing Phase 1 database. Contractor profiles created before it
   have no city and no skills, so they are not matched until they are recreated (the database can also be dropped).
 - A contractor gets the Contractor role in the token after verification: log in again (or refresh) after P2 ran.
-- The `Phase2Additions` migration backfills CreatedAtUtc/UpdatedAtUtc. Accounts created before it have empty first
-  and last names and no phone; profiles have no verification documents. Recreate such accounts (or drop the local
-  database) if you need them complete.
+- Recreate the local database for Phase 2 (owner's plan): accounts and profiles created before these changes have no
+  names, phone, city, skills or documents. The migrations still apply cleanly to an existing database.
 - Task, offer, bid and counter requests take the new optional fields: `street`, `building`, `addressDetails`,
   `budget` on drafts; `note` on offers, bids and counters.
 
@@ -175,8 +181,8 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-Owner review of the Phase 2 additions (⚠ D-051, D-057; interpretations in D-053, D-055), CI on PR #5, then merge
-(only after owner approval).
+Owner review of the latest Phase 2 changes (D-060 to D-066; ⚠ D-061), CI on PR #5, then merge (only after owner
+approval).
 Then Phase 3 (spec §13): rows 2.1–2.3, 2.13–2.17, 2.24–2.27 and policies P10, P11, P16, P19, P20; `IPaymentGateway`
 + `FakePaymentGateway`; add `HireCancelled` to P9 (D-045); ratings and past jobs in the contractor read models (D-048).
 
@@ -190,7 +196,7 @@ Then Phase 3 (spec §13): rows 2.1–2.3, 2.13–2.17, 2.24–2.27 and policies 
   (all tests discovered); consider migrating to xunit v3.
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
 - `IPaymentGateway` / `FakePaymentGateway` not created yet (Phase 3).
-- Phase 2: a customer cannot change their name or phone after registration (no command yet).
+- **Phase 4:** inactive account state for `account_valid = false` (spec §2), together with suspension (D-065).
 - Phase 2: verification documents are URLs only; no upload/storage (like task photos).
 - **Phase 3 (do not build before Phase 3):** optional `Comment` on reviews (rows 2.26, 2.27); `RatingAvg` and
   `ReviewCount` on the contractor (ContractorProfile or a read model) and in the contractor read models (D-048).

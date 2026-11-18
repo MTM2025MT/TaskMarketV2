@@ -194,4 +194,36 @@ public class UserAccountTests
         account.IsConfirmed.ShouldBeTrue();
         account.DomainEvents.ShouldBeEmpty();
     }
+
+    // D-061 UpdateMyAccount -> UserAccountUpdated
+    [Fact]
+    public void Given_account_When_UpdateMyAccount_Then_UserAccountUpdated_and_details_change()
+    {
+        var account = ConfirmedAccount();
+
+        var result = account.UpdateDetails(" Maya ", " Stone ", " +1 555 0777 ", Now.AddDays(2));
+
+        result.IsError.ShouldBeFalse();
+        account.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<UserAccountUpdated>().UserAccountId.ShouldBe(account.Id);
+        account.FirstName.ShouldBe("Maya");
+        account.LastName.ShouldBe("Stone");
+        account.PhoneNumber.ShouldBe("+1 555 0777");
+        account.Email.ShouldBe("customer@example.com");
+        account.IsConfirmed.ShouldBeTrue();
+        account.UpdatedAtUtc.ShouldBe(Now.AddDays(2));
+    }
+
+    [Fact]
+    public void Given_missing_values_When_UpdateMyAccount_Then_validation_errors_and_nothing_changes()
+    {
+        var account = ConfirmedAccount();
+
+        var result = account.UpdateDetails(" ", "", " ", Now);
+
+        result.Errors.ShouldContain(DomainErrors.UserAccount.FirstNameRequired);
+        result.Errors.ShouldContain(DomainErrors.UserAccount.LastNameRequired);
+        result.Errors.ShouldContain(DomainErrors.UserAccount.PhoneNumberRequired);
+        account.FirstName.ShouldBe("Ann");
+        account.DomainEvents.ShouldBeEmpty();
+    }
 }

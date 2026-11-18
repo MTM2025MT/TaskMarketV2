@@ -39,6 +39,23 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
         }
     }
 
+    public async Task NotifyTaskCancelledAsync(
+        Guid taskId, IReadOnlyList<Guid> contractorAccountIds, CancellationToken cancellationToken)
+    {
+        var title = await TaskTitleAsync(taskId, cancellationToken);
+        var emails = await dbContext.UserAccounts.AsNoTracking()
+            .Where(a => contractorAccountIds.Contains(a.Id))
+            .Select(a => a.Email)
+            .ToListAsync(cancellationToken);
+
+        foreach (var email in emails)
+        {
+            await SendAsync(email, "A task was cancelled",
+                $"The customer cancelled the task \"{title}\", so your open offer or bid on it has been closed.",
+                cancellationToken);
+        }
+    }
+
     public async Task NotifyContractorHiredAsync(
         Guid jobContractId, Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken)
     {

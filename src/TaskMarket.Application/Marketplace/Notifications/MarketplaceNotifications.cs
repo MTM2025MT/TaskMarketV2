@@ -26,6 +26,17 @@ public sealed class NotifyDirectOfferReceivedHandler(INotificationService notifi
             domainEvent.DirectOfferId, domainEvent.TaskId, domainEvent.ContractorAccountId, cancellationToken);
 }
 
+/// <summary>D-062: tell the contractors whose open offer or bid ended with the cancelled task.</summary>
+public sealed class NotifyTaskCancelledHandler(INotificationService notifications)
+    : IDomainEventHandler<TaskCancelledBeforeHire>
+{
+    public Task Handle(TaskCancelledBeforeHire domainEvent, CancellationToken cancellationToken) =>
+        domainEvent.AffectedContractorAccountIds.Count == 0
+            ? Task.CompletedTask
+            : notifications.NotifyTaskCancelledAsync(
+                domainEvent.TaskId, domainEvent.AffectedContractorAccountIds, cancellationToken);
+}
+
 /// <summary>Tell both sides about the hire.</summary>
 public sealed class NotifyContractorHiredHandler(INotificationService notifications)
     : IDomainEventHandler<ContractorHired>

@@ -98,7 +98,7 @@ internal sealed class ContractorMatcher(AppDbContext dbContext) : IContractorMat
         await dbContext.ContractorProfiles.AsNoTracking()
             .Where(p => p.Status == ContractorProfileStatus.Active && !p.IsSuspended
                 && p.City == city
-                && p.CategoryIds.Contains(categoryId)
+                && p.Skills.Any(s => s.CategoryId == categoryId)
                 && p.UserAccountId != excludeAccountId)
             .Select(p => p.Id)
             .ToListAsync(cancellationToken);

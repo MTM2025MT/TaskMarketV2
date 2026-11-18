@@ -33,7 +33,12 @@ public sealed record TaskReturnedToDraft(Guid TaskId) : DomainEvent;
 
 /// <summary>
 /// CancelTaskBeforeHire (D-051, not in spec section 7). <see cref="PreviousStatus"/> is Draft, OfferPending or Published;
-/// <see cref="EndedDirectOfferId"/> is the direct offer that was open, if any.
+/// <see cref="EndedDirectOfferId"/> is the direct offer that was open, if any;
+/// <see cref="AffectedContractorAccountIds"/> are the contractors whose open offer or bid was ended or closed (D-062).
 /// </summary>
 public sealed record TaskCancelledBeforeHire(
-    Guid TaskId, Guid CustomerAccountId, string PreviousStatus, Guid? EndedDirectOfferId) : DomainEvent;
+    Guid TaskId,
+    Guid CustomerAccountId,
+    string PreviousStatus,
+    Guid? EndedDirectOfferId,
+    IReadOnlyList<Guid> AffectedContractorAccountIds) : DomainEvent;

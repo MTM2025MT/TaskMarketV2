@@ -97,7 +97,7 @@ internal sealed class MarketplaceReadService(AppDbContext dbContext) : IMarketpl
             .Where(p => p.Status == ContractorProfileStatus.Active && !p.IsSuspended);
         if (categoryId is not null)
         {
-            query = query.Where(p => p.CategoryIds.Contains(categoryId.Value));
+            query = query.Where(p => p.Skills.Any(s => s.CategoryId == categoryId.Value));
         }
 
         if (!string.IsNullOrWhiteSpace(city))

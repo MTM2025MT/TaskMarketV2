@@ -184,8 +184,8 @@ when bidding closes without a hire can no longer be acted on.
 **D-039 · 2026-11-17 · Service categories are seeded reference data; city is free text**
 Reason: §2 asks for categories but they are not an aggregate. `ServiceCategories` (int id, name, 10 rows) is seeded
 by the migration; read-only `GET /api/categories`, no admin CRUD. City is trimmed free text compared with SQL Server's
-case-insensitive collation. Contractor skills are the category ids, stored as a JSON column on ContractorProfile (the
-plan said a `ContractorSkills` table; a primitive collection was simpler and EF translates `Contains` to OPENJSON).
+case-insensitive collation. Contractor skills are the category ids, stored in the `ContractorSkills` table (D-063;
+a JSON column was used at first).
 **✅ Approved by owner, 2026-11-17.**
 
 **D-040 · 2026-11-17 · HireContractor creates the JobContract and marks the Task Assigned in one transaction**
@@ -212,7 +212,7 @@ has not acted on the offer at all; the timeout counts from when the offer was se
 
 **D-043 · 2026-11-17 · Optimistic concurrency and filtered unique indexes; conflicts → 409**
 Reason: two requests on the same aggregate (e.g. two bids accepted at once). Shadow `rowversion` on Tasks,
-DirectOffers, Bids, ChatChannels, JobContracts; filtered unique indexes: one open direct offer per task, one open bid
+DirectOffers, Bids, JobContracts (not ChatChannels, see D-064); filtered unique indexes: one open direct offer per task, one open bid
 per contractor and task, one accepted bid per bidding round, one chat per task+customer+contractor, one contract per
 source. `DbUpdateConcurrencyException` and unique-index violations are mapped to 409 ProblemDetails
 (`code: Concurrency.Conflict`) by an API exception handler.
@@ -229,7 +229,8 @@ Reason: HireCancelled (row 2.3) does not exist yet.
 
 **D-046 · 2026-11-17 · Notifications via `INotificationService` (email)**
 Reason: §12 names `INotificationService`. Implemented over `IEmailSender`. Notification handlers (not policies: they
-send no commands) for TaskMatchedWithContractors (row 1.11), DirectOfferSent and ContractorHired. Delivery is
+send no commands) for TaskMatchedWithContractors (row 1.11), DirectOfferSent, ContractorHired and
+TaskCancelledBeforeHire (D-062). Delivery is
 at-least-once (a retried outbox message may send an email twice).
 **✅ Approved by owner, 2026-11-17.**
 
@@ -269,6 +270,7 @@ bid is closed (`BidRejected`); P9 then finds the task Cancelled and does nothing
 would fail on a cancelled task), and with 409 `Task.CannotCancel` in any other status. Cancelled is terminal.
 **⚠ Spec conflict:** command, event and the Cancelled status are not in §7 (row 2.4 CancelTask is the after-hire
 cancellation on JobContract, Phase 4).
+**✅ Approved by owner, 2026-11-18**, including the 409 while an accepted offer or bid waits for hire.
 
 **D-052 · 2026-11-17 · Customer first name and last name on registration**
 Reason: owner request. Required on 0.1 RegisterAccount (max 100 each), stored on UserAccount, shown to the contractor
@@ -280,8 +282,9 @@ Extends the input of row 0.1; no new command or event.
 Reason: owner request. Interpretation (the request did not say where it is entered): **required on registration**,
 like the names, because every account is a customer (§15). Digits, spaces, parentheses, dashes, optional leading +,
 max 30. Shown only in `TaskDto.private.customerPhoneNumber`, which is filled for the task's customer and for the
-hired contractor. Seeded Admin and accounts created before this change have no phone (null). There is no command to
-change it yet (see open items).
+hired contractor. Seeded Admin and accounts created before this change have no phone (null). It can be changed with
+UpdateMyAccount (D-061).
+**✅ Interpretation approved by owner, 2026-11-18.**
 
 **D-054 · 2026-11-17 · Contractor verification documents**
 Reason: owner request. SubmitContractorProfile (first time and resubmission) requires 1 to 10 absolute http/https
@@ -295,6 +298,7 @@ apartment, ...). Street and Building are required to publish or send a direct of
 `Task.BuildingRequired`), like category, city and date. The address is returned only in `TaskDto.private`, filled for
 the task's customer and for the hired contractor (the contractor of the task's JobContract); every other view,
 including "Open tasks for bidding", shows the city only. Interpretation: "details" is optional.
+**✅ Interpretation approved by owner, 2026-11-18.**
 
 **D-056 · 2026-11-17 · Optional task budget**
 Reason: owner request. `Budget` (decimal(18,2), > 0 when given) on the draft; shown in every task view, including
@@ -305,6 +309,7 @@ Reason: owner request. `PUT /api/contractor-profiles/me`, Contractor role, only 
 skills, bio and phone; status stays Active, no re-verification. Display name and documents are not changed by it
 (they belong to the verified identity). Matching (P5) uses the new city and skills from the next publish on.
 **⚠ Spec conflict:** command and event are not in §7.
+**✅ Approved by owner, 2026-11-18.**
 
 **D-058 · 2026-11-17 · CreatedAtUtc and UpdatedAtUtc on every aggregate; lists newest first**
 Reason: owner request. Both live in `AggregateRoot`: set by the factory, `UpdatedAtUtc` moves with every raised event
@@ -319,4 +324,43 @@ awaiting verification (was: oldest first). Chat messages: newest `SentAtUtc` fir
 Reason: owner request. `Note` (max 500) on SendDirectOffer, SubmitBid, SubmitCounterOffer and SubmitCounterBid,
 stored on each negotiation round; the offer/bid also exposes the latest round's note. The *Sent/*Submitted events
 carry it. Accept, reject, decline and end take no note.
+
+## Phase 2 – owner review of the field checklist (2026-11-18)
+
+**D-060 · 2026-11-18 · HireContractor sets the task's ScheduledDateUtc to the agreed date**
+Reason: owner decision, so the task and the contract always match. The agreed date is the proposed date of the
+accepted offer, bid or counter; it is set in the same transaction as `Assigned` (row 1.21, D-040).
+
+**D-061 · 2026-11-18 · UpdateMyAccount → UserAccountUpdated**
+Reason: owner request. `PUT /api/accounts/me`, any logged-in user: first name, last name and phone, with the same
+rules as registration. Offers, bids, chats and the hired contractor's task view show the new values. The event
+carries only the account id, so no personal data goes to the outbox.
+**⚠ Spec conflict:** command and event are not in §7. Requested by the owner.
+
+**D-062 · 2026-11-18 · Contractors are notified when a task is cancelled before hire**
+Reason: owner decision. `TaskCancelledBeforeHire` lists the contractors whose offer or bid was still open and was
+ended or closed by the cancellation; a notification handler emails each of them once. Contractors whose offer or bid
+had already closed (for example a withdrawn bid) get nothing. Delivery is at-least-once (D-046).
+
+**D-063 · 2026-11-18 · Contractor skills are stored in a `ContractorSkills` table**
+Reason: owner decision, so matching by category is a normal indexed query. Rows (`ContractorProfileId`, `CategoryId`)
+with that pair as primary key, a foreign key to `ServiceCategories`, and index
+`IX_ContractorSkills_CategoryId_ContractorProfileId`. `ContractorSkill` is part of the ContractorProfile aggregate, and
+a change only inserts or deletes the skills that differ. The API is unchanged (`categoryIds`, now always ascending).
+Migration `Phase2SkillsAndChat` copies existing JSON values (ignoring duplicates and unknown categories) before
+dropping the column, and its rollback restores the JSON. Replaces the JSON column of D-039.
+
+**D-064 · 2026-11-18 · Chat commands load at most one message; no rowversion on ChatChannel**
+Reason: owner request. SendMessage loads only the channel, MarkMessageAsRead loads the channel and that one message,
+and reading messages is paginated (newest first, at most 100 per page). This is now covered by tests.
+Since D-058 every message also updates the channel row, so its `rowversion` would have made two people sending at the
+same moment fail with 409. The rowversion is removed from ChatChannels: messages are independent rows, and the channel
+has no rule that depends on its other messages. If two updates race, the later `UpdatedAtUtc` simply wins.
+
+**D-065 · 2026-11-18 · Inactive account state deferred to Phase 4**
+Reason: owner decision. §2 mentions inactive accounts for `account_valid = false`; it will be handled with suspension
+in Phase 4 (open item in PROGRESS.md). Until then `account_valid` stays as in D-011.
+
+**D-066 · 2026-11-18 · Bids have no timeout of their own**
+Reason: owner decision. Open bids end with the bidding window, the hire, withdrawal, or the task's cancellation.
 

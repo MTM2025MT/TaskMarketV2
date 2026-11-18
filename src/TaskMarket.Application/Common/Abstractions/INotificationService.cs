@@ -8,6 +8,9 @@ public interface INotificationService
 
     Task NotifyDirectOfferReceivedAsync(Guid directOfferId, Guid taskId, Guid contractorAccountId, CancellationToken cancellationToken);
 
+    /// <summary>D-062: tell contractors that their open offer or bid ended because the task was cancelled.</summary>
+    Task NotifyTaskCancelledAsync(Guid taskId, IReadOnlyList<Guid> contractorAccountIds, CancellationToken cancellationToken);
+
     Task NotifyContractorHiredAsync(
         Guid jobContractId, Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken);
 }

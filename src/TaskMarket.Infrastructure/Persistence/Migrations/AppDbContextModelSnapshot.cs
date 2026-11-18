@@ -172,11 +172,6 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CustomerAccountId")
                         .HasColumnType("uniqueidentifier");
 
-                    b.Property<byte[]>("RowVersion")
-                        .IsConcurrencyToken()
-                        .ValueGeneratedOnAddOrUpdate()
-                        .HasColumnType("rowversion");
-
                     b.Property<Guid>("TaskId")
                         .HasColumnType("uniqueidentifier");
 
@@ -300,10 +295,6 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<string>("Bio")
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
-
-                    b.PrimitiveCollection<string>("CategoryIds")
-                        .IsRequired()
-                        .HasColumnType("nvarchar(max)");
 
                     b.Property<string>("City")
                         .IsRequired()
@@ -980,6 +971,32 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasForeignKey("TaskMarket.Domain.Identity.ContractorProfile", "UserAccountId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.OwnsMany("TaskMarket.Domain.Identity.ContractorSkill", "Skills", b1 =>
+                        {
+                            b1.Property<Guid>("ContractorProfileId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<int>("CategoryId")
+                                .HasColumnType("int");
+
+                            b1.HasKey("ContractorProfileId", "CategoryId");
+
+                            b1.HasIndex("CategoryId", "ContractorProfileId");
+
+                            b1.ToTable("ContractorSkills", (string)null);
+
+                            b1.HasOne("TaskMarket.Infrastructure.Persistence.ReferenceData.ServiceCategory", null)
+                                .WithMany()
+                                .HasForeignKey("CategoryId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired();
+
+                            b1.WithOwner()
+                                .HasForeignKey("ContractorProfileId");
+                        });
+
+                    b.Navigation("Skills");
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Identity.UserAccount", b =>

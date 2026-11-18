@@ -20,7 +20,7 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
     /// <summary>D-054.</summary>
     public const int MaxVerificationDocuments = 10;
 
-    private List<int> _categoryIds = [];
+    private readonly List<ContractorSkill> _skills = [];
     private List<string> _verificationDocumentUrls = [];
 
     public Guid UserAccountId { get; private set; }
@@ -30,7 +30,10 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
     public string City { get; private set; } = null!;
 
     /// <summary>Skills: the service categories the contractor works in.</summary>
-    public IReadOnlyList<int> CategoryIds => _categoryIds;
+    public IReadOnlyList<ContractorSkill> Skills => _skills;
+
+    /// <summary>The category ids of <see cref="Skills"/>, ascending.</summary>
+    public IReadOnlyList<int> CategoryIds => _skills.Select(s => s.CategoryId).OrderBy(id => id).ToList();
 
     /// <summary>Identity documents for the Admin's verification (D-054): absolute http/https URLs.</summary>
     public IReadOnlyList<string> VerificationDocumentUrls => _verificationDocumentUrls;
@@ -173,7 +176,7 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         }
 
         City = city.Trim();
-        _categoryIds = skills;
+        SetSkills(skills);
         Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
         PhoneNumber = phoneNumber.Trim();
         AddDomainEvent(new ContractorProfileUpdated(Id, UserAccountId) { OccurredOnUtc = nowUtc });
@@ -193,7 +196,7 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         PhoneNumber = phoneNumber.Trim();
         Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
         City = city.Trim();
-        _categoryIds = categoryIds;
+        SetSkills(categoryIds);
         _verificationDocumentUrls = verificationDocumentUrls;
         Status = ContractorProfileStatus.Submitted;
         SubmittedAtUtc = nowUtc;
@@ -201,6 +204,16 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         RejectedAtUtc = null;
         RejectionReason = null;
         AddDomainEvent(new ProfileSubmitted(Id, UserAccountId) { OccurredOnUtc = nowUtc });
+    }
+
+    /// <summary>Keeps skills that stay, so only real changes reach the ContractorSkills table.</summary>
+    private void SetSkills(List<int> categoryIds)
+    {
+        _skills.RemoveAll(s => !categoryIds.Contains(s.CategoryId));
+        foreach (var categoryId in categoryIds.Where(id => _skills.All(s => s.CategoryId != id)))
+        {
+            _skills.Add(new ContractorSkill(Id, categoryId));
+        }
     }
 
     private static List<Error> ValidateDocuments(List<string> documentUrls)

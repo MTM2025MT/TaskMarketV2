@@ -24,7 +24,8 @@ internal sealed class ChatChannelConfiguration : IEntityTypeConfiguration<ChatCh
 
         builder.HasMany(x => x.Messages).WithOne().HasForeignKey(m => m.ChatChannelId);
         builder.Navigation(x => x.Messages).UsePropertyAccessMode(PropertyAccessMode.Field);
-        builder.AddRowVersion();
+
+        // No rowversion (D-064): messages are independent rows, so concurrent senders must not conflict.
         builder.Ignore(x => x.DomainEvents);
     }
 }

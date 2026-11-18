@@ -20,10 +20,9 @@ public sealed class RegisterAccountValidator : AbstractValidator<RegisterAccount
     {
         RuleFor(x => x.Email).NotEmpty().EmailAddress().MaximumLength(256);
         RuleFor(x => x.Password).NotEmpty().MinimumLength(8).MaximumLength(128);
-        RuleFor(x => x.FirstName).NotEmpty().MaximumLength(100);
-        RuleFor(x => x.LastName).NotEmpty().MaximumLength(100);
-        RuleFor(x => x.PhoneNumber).NotEmpty().MaximumLength(30).Matches(@"^\+?[0-9 ()\-]{5,30}$")
-            .WithMessage("Phone number may contain digits, spaces, parentheses, dashes and a leading +.");
+        RuleFor(x => x.FirstName).ValidPersonName();
+        RuleFor(x => x.LastName).ValidPersonName();
+        RuleFor(x => x.PhoneNumber).ValidPhoneNumber();
     }
 }
 

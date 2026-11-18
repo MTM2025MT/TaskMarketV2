@@ -9,8 +9,8 @@ using TaskMarket.Domain.Execution;
 namespace TaskMarket.Application.Execution.Commands;
 
 /// <summary>
-/// 1.21 System HireContractor (sent by P7): creates the JobContract (ContractorHired) and marks the Task Assigned,
-/// in one transaction as row 1.21 states (D-040). Idempotent: a second run for the same agreement does nothing.
+/// 1.21 System HireContractor (sent by P7): creates the JobContract (ContractorHired) and marks the Task Assigned with
+/// the agreed date (D-060), in one transaction as row 1.21 states (D-040). Idempotent: a second run for the same agreement does nothing.
 /// </summary>
 public sealed record HireContractor(
     Guid TaskId,
@@ -49,7 +49,7 @@ public sealed class HireContractorHandler(
             return hired.Errors;
         }
 
-        var assigned = task.MarkAssigned(hired.Value.Id, clock.UtcNow);
+        var assigned = task.MarkAssigned(hired.Value.Id, command.ScheduledDateUtc, clock.UtcNow);
         if (assigned.IsError)
         {
             return assigned.Errors;

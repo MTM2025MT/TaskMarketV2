@@ -14,10 +14,12 @@ internal sealed class ContractorProfileReadService(AppDbContext dbContext) : ICo
         Expression<Func<ContractorProfile, bool>> awaiting = p => p.Status == ContractorProfileStatus.Submitted;
 
         var total = await dbContext.ContractorProfiles.CountAsync(awaiting, cancellationToken);
-        var rows = await Rows(awaiting, q => q.OrderByDescending(p => p.CreatedAtUtc).Skip((page - 1) * pageSize).Take(pageSize))
+        var rows = await Rows(awaiting, q => q.OrderByDescending(p => p.CreatedAtUtc).ThenBy(p => p.Id).Skip((page - 1) * pageSize).Take(pageSize))
             .ToListAsync(cancellationToken);
 
-        return new PagedResult<ContractorProfileDto>(rows.ConvertAll(ToDto), page, pageSize, total);
+        // The join does not keep the order of the paged subquery (D-058: newest first).
+        var items = rows.OrderByDescending(r => r.CreatedAtUtc).ThenBy(r => r.Id).Select(ToDto).ToList();
+        return new PagedResult<ContractorProfileDto>(items, page, pageSize, total);
     }
 
     public async Task<ContractorProfileDto?> GetByUserAccountIdAsync(Guid userAccountId, CancellationToken cancellationToken)
@@ -42,7 +44,7 @@ internal sealed class ContractorProfileReadService(AppDbContext dbContext) : ICo
                select new Row(
                    p.Id, p.UserAccountId, a.Email, p.DisplayName, p.PhoneNumber, p.Bio, p.Status,
                    p.SubmittedAtUtc, p.VerifiedAtUtc, p.RejectionReason, p.ActivatedAtUtc, p.IsSuspended,
-                   p.City, p.CategoryIds, p.VerificationDocumentUrls, p.CreatedAtUtc, p.UpdatedAtUtc);
+                   p.City, p.Skills.OrderBy(s => s.CategoryId).Select(s => s.CategoryId).ToList(), p.VerificationDocumentUrls, p.CreatedAtUtc, p.UpdatedAtUtc);
     }
 
     private static ContractorProfileDto ToDto(Row r) => new(

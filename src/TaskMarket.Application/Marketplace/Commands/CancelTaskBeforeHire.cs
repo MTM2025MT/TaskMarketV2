@@ -12,7 +12,7 @@ namespace TaskMarket.Application.Marketplace.Commands;
 /// Customer CancelTaskBeforeHire -> TaskCancelledBeforeHire, status Cancelled (D-051, not in spec section 7).
 /// Only in Draft, OfferPending or Published. In the same transaction the open direct offer is ended
 /// (DirectOfferNegotiationEnded, by the customer) and every open bid is closed (BidRejected).
-/// Refused while an accepted offer or bid is waiting to be hired.
+/// Refused while an accepted offer or bid is waiting to be hired. The affected contractors are notified (D-062).
 /// </summary>
 public sealed record CancelTaskBeforeHire(Guid CustomerAccountId, Guid TaskId) : ICommand<ErrorOr<Success>>;
 
@@ -63,7 +63,14 @@ public sealed class CancelTaskBeforeHireHandler(
             return DomainErrors.Task.AgreementPending;
         }
 
-        var cancelled = task.CancelBeforeHire(now);
+        var openBids = taskBids.Where(b => !b.IsClosed).ToList();
+        var affectedContractors = openBids.Select(b => b.ContractorAccountId).ToList();
+        if (openOffer is { IsClosed: false })
+        {
+            affectedContractors.Add(openOffer.ContractorAccountId);
+        }
+
+        var cancelled = task.CancelBeforeHire(affectedContractors, now);
         if (cancelled.IsError)
         {
             return cancelled.Errors;
@@ -74,9 +81,9 @@ public sealed class CancelTaskBeforeHireHandler(
             openOffer.EndNegotiation(NegotiationSide.Customer, now);
         }
 
-        foreach (var bid in taskBids)
+        foreach (var bid in openBids)
         {
-            bid.Reject(now); // no-op for closed bids
+            bid.Reject(now);
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);

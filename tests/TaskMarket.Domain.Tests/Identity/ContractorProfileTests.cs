@@ -269,4 +269,20 @@ public class ContractorProfileTests
         result.Errors.ShouldContain(DomainErrors.ContractorProfile.SkillsRequired);
         result.Errors.ShouldContain(DomainErrors.ContractorProfile.PhoneNumberRequired);
     }
+
+    // D-063: skills are child rows; a change only touches the skills that really changed.
+    [Fact]
+    public void Given_skills_When_UpdateContractorProfile_Then_kept_skills_stay_and_only_the_difference_changes()
+    {
+        var profile = ContractorProfile.Submit(AccountId, "Bob", "+1 555 0100", null, "Springfield", [1, 2], Docs, Now).Value;
+        profile.VerifyIdentity(Now);
+        profile.Activate(Now);
+        var kept = profile.Skills.Single(s => s.CategoryId == 2);
+
+        profile.Update("Springfield", [3, 2, 3], null, "+1 555 0100", Now).IsError.ShouldBeFalse();
+
+        profile.CategoryIds.ShouldBe([2, 3]);
+        profile.Skills.Single(s => s.CategoryId == 2).ShouldBeSameAs(kept);
+        profile.Skills.ShouldAllBe(s => s.ContractorProfileId == profile.Id);
+    }
 }

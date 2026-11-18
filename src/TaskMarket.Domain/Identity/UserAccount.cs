@@ -28,22 +28,7 @@ public sealed class UserAccount : AggregateRoot<Guid>
     public static ErrorOr<UserAccount> Register(
         int identityUserId, string email, string firstName, string lastName, string phoneNumber, DateTime nowUtc)
     {
-        var errors = new List<Error>();
-        if (string.IsNullOrWhiteSpace(firstName))
-        {
-            errors.Add(DomainErrors.UserAccount.FirstNameRequired);
-        }
-
-        if (string.IsNullOrWhiteSpace(lastName))
-        {
-            errors.Add(DomainErrors.UserAccount.LastNameRequired);
-        }
-
-        if (string.IsNullOrWhiteSpace(phoneNumber))
-        {
-            errors.Add(DomainErrors.UserAccount.PhoneNumberRequired);
-        }
-
+        var errors = ValidateDetails(firstName, lastName, phoneNumber);
         if (errors.Count > 0)
         {
             return errors;
@@ -122,6 +107,43 @@ public sealed class UserAccount : AggregateRoot<Guid>
         VerificationTokenExpiresAtUtc = null;
         AddDomainEvent(new UserConfirmed(Id) { OccurredOnUtc = nowUtc });
         return Result.Success;
+    }
+
+    /// <summary>UpdateMyAccount -> UserAccountUpdated (D-061, not in spec section 7).</summary>
+    public ErrorOr<Success> UpdateDetails(string firstName, string lastName, string phoneNumber, DateTime nowUtc)
+    {
+        var errors = ValidateDetails(firstName, lastName, phoneNumber);
+        if (errors.Count > 0)
+        {
+            return errors;
+        }
+
+        FirstName = firstName.Trim();
+        LastName = lastName.Trim();
+        PhoneNumber = phoneNumber.Trim();
+        AddDomainEvent(new UserAccountUpdated(Id) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    private static List<Error> ValidateDetails(string firstName, string lastName, string phoneNumber)
+    {
+        var errors = new List<Error>();
+        if (string.IsNullOrWhiteSpace(firstName))
+        {
+            errors.Add(DomainErrors.UserAccount.FirstNameRequired);
+        }
+
+        if (string.IsNullOrWhiteSpace(lastName))
+        {
+            errors.Add(DomainErrors.UserAccount.LastNameRequired);
+        }
+
+        if (string.IsNullOrWhiteSpace(phoneNumber))
+        {
+            errors.Add(DomainErrors.UserAccount.PhoneNumberRequired);
+        }
+
+        return errors;
     }
 
     private ErrorOr<Success> IssueVerificationToken(DateTime expiresAtUtc, DateTime nowUtc)

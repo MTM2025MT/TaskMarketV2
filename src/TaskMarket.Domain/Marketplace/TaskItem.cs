@@ -219,10 +219,10 @@ public sealed class TaskItem : AggregateRoot<Guid>
     }
 
     /// <summary>
-    /// Part of 1.21 System HireContractor: the task is marked Assigned (ContractorHired is raised by the JobContract).
-    /// Refused if a contractor is already hired.
+    /// Part of 1.21 System HireContractor: the task is marked Assigned (ContractorHired is raised by the JobContract)
+    /// and takes the agreed date, so task and contract always match (D-060). Refused if a contractor is already hired.
     /// </summary>
-    public ErrorOr<Success> MarkAssigned(Guid jobContractId, DateTime nowUtc)
+    public ErrorOr<Success> MarkAssigned(Guid jobContractId, DateTime agreedDateUtc, DateTime nowUtc)
     {
         if (Status == TaskItemStatus.Assigned)
         {
@@ -236,6 +236,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
 
         Status = TaskItemStatus.Assigned;
         JobContractId = jobContractId;
+        ScheduledDateUtc = agreedDateUtc;
         Touch(nowUtc);
         return Result.Success;
     }
@@ -272,9 +273,9 @@ public sealed class TaskItem : AggregateRoot<Guid>
     /// <summary>
     /// CancelTaskBeforeHire (D-051, not in spec section 7) -> TaskCancelledBeforeHire, status Cancelled.
     /// Only in Draft, OfferPending or Published. The handler ends the open direct offer and closes open bids
-    /// in the same transaction.
+    /// in the same transaction, and passes the contractors affected by that, who are then notified (D-062).
     /// </summary>
-    public ErrorOr<Success> CancelBeforeHire(DateTime nowUtc)
+    public ErrorOr<Success> CancelBeforeHire(IReadOnlyCollection<Guid> affectedContractorAccountIds, DateTime nowUtc)
     {
         if (Status is not (TaskItemStatus.Draft or TaskItemStatus.OfferPending or TaskItemStatus.Published))
         {
@@ -286,7 +287,8 @@ public sealed class TaskItem : AggregateRoot<Guid>
         Status = TaskItemStatus.Cancelled;
         CancelledAtUtc = nowUtc;
         CurrentDirectOfferId = null;
-        AddDomainEvent(new TaskCancelledBeforeHire(Id, CustomerAccountId, previous.ToString(), openOfferId)
+        AddDomainEvent(new TaskCancelledBeforeHire(Id, CustomerAccountId, previous.ToString(), openOfferId,
+            affectedContractorAccountIds.Distinct().ToList())
         {
             OccurredOnUtc = nowUtc,
         });

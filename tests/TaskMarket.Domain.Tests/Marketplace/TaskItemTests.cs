@@ -9,6 +9,7 @@ public class TaskItemTests
     internal static readonly DateTime Now = new(2026, 11, 17, 10, 0, 0, DateTimeKind.Utc);
     private static readonly TimeSpan BiddingWindow = TimeSpan.FromDays(3);
     private static readonly Guid CustomerId = Guid.NewGuid();
+    private static readonly DateTime AgreedDate = Now.AddDays(9);
 
     internal static TaskDetails CompleteDetails(DateTime? scheduled = null) => new(
         "Fix leaking tap", "Kitchen tap drips", 1, "Springfield", "Main Street 1", "Block B", "Floor 2",
@@ -252,7 +253,7 @@ public class TaskItemTests
         var task = Published();
         var contractId = Guid.NewGuid();
 
-        task.MarkAssigned(contractId, Now).IsError.ShouldBeFalse();
+        task.MarkAssigned(contractId, AgreedDate, Now).IsError.ShouldBeFalse();
 
         task.Status.ShouldBe(TaskItemStatus.Assigned);
         task.JobContractId.ShouldBe(contractId);
@@ -264,9 +265,9 @@ public class TaskItemTests
     {
         var offerId = Guid.NewGuid();
         var task = OfferPending(offerId);
-        task.MarkAssigned(Guid.NewGuid(), Now);
+        task.MarkAssigned(Guid.NewGuid(), AgreedDate, Now);
 
-        task.MarkAssigned(Guid.NewGuid(), Now).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
+        task.MarkAssigned(Guid.NewGuid(), AgreedDate, Now).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
         task.EnsureAwaitingDirectOffer(offerId).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
         task.EnsureOpenForBidding(task.BiddingRound).FirstError.ShouldBe(DomainErrors.Task.ContractorAlreadyHired);
     }
@@ -274,7 +275,7 @@ public class TaskItemTests
     [Fact]
     public void Given_draft_When_MarkAssigned_Then_NotOpenForHire()
     {
-        Draft().MarkAssigned(Guid.NewGuid(), Now).FirstError.ShouldBe(DomainErrors.Task.NotOpenForHire);
+        Draft().MarkAssigned(Guid.NewGuid(), AgreedDate, Now).FirstError.ShouldBe(DomainErrors.Task.NotOpenForHire);
     }
 
     // D-038: bid commands need the task Published in the bid's round.
@@ -332,7 +333,7 @@ public class TaskItemTests
 
         task.ReturnToDraft(Guid.NewGuid(), null, false, Now).IsError.ShouldBeFalse();
         task.ReturnToDraft(null, 1, false, Now).IsError.ShouldBeFalse();
-        task.MarkAssigned(Guid.NewGuid(), Now);
+        task.MarkAssigned(Guid.NewGuid(), AgreedDate, Now);
         task.ReturnToDraft(task.CurrentDirectOfferId, null, true, Now).IsError.ShouldBeFalse();
 
         task.DomainEvents.ShouldBeEmpty();
@@ -382,7 +383,7 @@ public class TaskItemTests
         {
             var previous = task.Status;
 
-            task.CancelBeforeHire(Now.AddHours(1)).IsError.ShouldBeFalse();
+            task.CancelBeforeHire([], Now.AddHours(1)).IsError.ShouldBeFalse();
 
             var evt = task.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskCancelledBeforeHire>();
             evt.PreviousStatus.ShouldBe(previous.ToString());
@@ -398,7 +399,7 @@ public class TaskItemTests
         var offerId = Guid.NewGuid();
         var task = OfferPending(offerId);
 
-        task.CancelBeforeHire(Now);
+        task.CancelBeforeHire([], Now);
 
         task.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskCancelledBeforeHire>().EndedDirectOfferId.ShouldBe(offerId);
         task.CurrentDirectOfferId.ShouldBeNull();
@@ -408,28 +409,28 @@ public class TaskItemTests
     public void Given_assigned_bidding_closed_or_cancelled_task_When_CancelTaskBeforeHire_Then_CannotCancel()
     {
         var assigned = Published();
-        assigned.MarkAssigned(Guid.NewGuid(), Now);
+        assigned.MarkAssigned(Guid.NewGuid(), AgreedDate, Now);
         var closed = Published();
         closed.CloseBidding(1, null, Now + BiddingWindow);
         var cancelled = Draft();
-        cancelled.CancelBeforeHire(Now);
+        cancelled.CancelBeforeHire([], Now);
 
-        assigned.CancelBeforeHire(Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
-        closed.CancelBeforeHire(Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
-        cancelled.CancelBeforeHire(Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
+        assigned.CancelBeforeHire([], Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
+        closed.CancelBeforeHire([], Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
+        cancelled.CancelBeforeHire([], Now).FirstError.ShouldBe(DomainErrors.Task.CannotCancel);
     }
 
     [Fact]
     public void Given_cancelled_task_When_any_command_Then_refused_or_nothing_happens()
     {
         var task = Published();
-        task.CancelBeforeHire(Now);
+        task.CancelBeforeHire([], Now);
         task.ClearDomainEvents();
 
         task.Publish(BiddingWindow, Now).FirstError.ShouldBe(DomainErrors.Task.NotDraft);
         task.UpdateDraft(CompleteDetails(), Now).FirstError.ShouldBe(DomainErrors.Task.NotDraft);
         task.EnsureOpenForBidding(1).FirstError.ShouldBe(DomainErrors.Task.NotOpenForBidding);
-        task.MarkAssigned(Guid.NewGuid(), Now).FirstError.ShouldBe(DomainErrors.Task.NotOpenForHire);
+        task.MarkAssigned(Guid.NewGuid(), AgreedDate, Now).FirstError.ShouldBe(DomainErrors.Task.NotOpenForHire);
         task.CloseBidding(1, null, Now.AddDays(5)).IsError.ShouldBeFalse();
         task.DomainEvents.ShouldBeEmpty();
     }
@@ -444,8 +445,45 @@ public class TaskItemTests
         task.ReserveForDirectOffer(Guid.NewGuid(), Now.AddMinutes(5));
         task.UpdatedAtUtc.ShouldBe(Now.AddMinutes(5));
 
-        task.MarkAssigned(Guid.NewGuid(), Now.AddMinutes(9));
+        task.MarkAssigned(Guid.NewGuid(), AgreedDate, Now.AddMinutes(9));
         task.UpdatedAtUtc.ShouldBe(Now.AddMinutes(9));
         task.CreatedAtUtc.ShouldBe(Now);
+    }
+
+    // D-060: the task takes the agreed date when the contractor is hired.
+    [Fact]
+    public void Given_open_task_When_MarkAssigned_Then_ScheduledDateUtc_becomes_the_agreed_date()
+    {
+        var task = Published();
+        task.ScheduledDateUtc.ShouldNotBe(AgreedDate);
+
+        task.MarkAssigned(Guid.NewGuid(), AgreedDate, Now).IsError.ShouldBeFalse();
+
+        task.ScheduledDateUtc.ShouldBe(AgreedDate);
+    }
+
+    [Fact]
+    public void Given_refused_MarkAssigned_Then_ScheduledDateUtc_does_not_change()
+    {
+        var task = Draft();
+        var original = task.ScheduledDateUtc;
+
+        task.MarkAssigned(Guid.NewGuid(), AgreedDate, Now).IsError.ShouldBeTrue();
+
+        task.ScheduledDateUtc.ShouldBe(original);
+    }
+
+    // D-062: the event names each affected contractor once.
+    [Fact]
+    public void Given_affected_contractors_When_CancelTaskBeforeHire_Then_event_lists_each_once()
+    {
+        var task = Published();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+
+        task.CancelBeforeHire([first, second, first], Now);
+
+        task.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskCancelledBeforeHire>()
+            .AffectedContractorAccountIds.ShouldBe([first, second], ignoreOrder: true);
     }
 }
