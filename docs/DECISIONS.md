@@ -364,3 +364,9 @@ in Phase 4 (open item in PROGRESS.md). Until then `account_valid` stays as in D-
 **D-066 · 2026-11-18 · Bids have no timeout of their own**
 Reason: owner decision. Open bids end with the bidding window, the hire, withdrawal, or the task's cancellation.
 
+**D-067 · 2026-11-18 · `GET /api/accounts/me`**
+Reason: owner request, so a client can show and pre-fill the caller's account. Any logged-in user. Returns email, first
+name, last name, phone (null for the seeded Admin), roles and the contractor profile status (null without a profile).
+Roles are read from the database, so a new Contractor role shows here before the access token is refreshed; the token
+itself still needs a refresh to use it (D-010). Read model only, no command or event.
+

@@ -59,6 +59,7 @@ public static class DependencyInjection
         services.AddScoped<IUserAccountRepository, UserAccountRepository>();
         services.AddScoped<IContractorProfileRepository, ContractorProfileRepository>();
         services.AddScoped<IContractorProfileReadService, ContractorProfileReadService>();
+        services.AddScoped<IAccountReadService, AccountReadService>();
 
         services.AddScoped<ITaskRepository, TaskRepository>();
         services.AddScoped<IDirectOfferRepository, DirectOfferRepository>();

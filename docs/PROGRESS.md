@@ -11,12 +11,12 @@ _Last updated: 2026-11-18_
 | Phase 1 – Skeleton and identity (rows 0.1–0.8, P1, P2) | **Done** | `f11f429`, `d86eb92` (Swagger Authorize button) |
 | CI – GitHub Actions, gitleaks, Dependabot | **Done** | `74f5e8b`, `3d41b2a` |
 | Dependency updates (Dependabot PRs #1, #4, #3) | **Done** | `afec6ca`, `2345f52`, `2a831a5` |
-| Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9) | **Built + owner additions D-051…D-066 – awaiting owner approval** (PR #5, not merged) | branch `phase-2`: `3b129ee` (domain), `97e743c` (application + infrastructure), `3be2fc2` (API + tests + docs), `1b47b36` (owner additions), review changes |
+| Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9) | **Built + owner additions D-051…D-067 – awaiting merge** (PR #5, not merged) | branch `phase-2`: `3b129ee` (domain), `97e743c` (application + infrastructure), `3be2fc2` (API + tests + docs), `1b47b36` (owner additions), review changes |
 | Phase 3 – Payment and work happy path | Not started | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests: 130 domain + 69 integration, all green locally; CI on PR #5.
+Tests: 130 domain + 73 integration, all green locally; CI on PR #5.
 
 ## What was built
 
@@ -87,6 +87,7 @@ CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel) are never expo
 | POST | `/api/auth/refresh` | refresh cookie | – (rotates cookie) |
 | POST | `/api/auth/logout` | refresh cookie | – (revokes token) |
 | POST | `/api/auth/register` body | – | now also `firstName`, `lastName`, `phoneNumber` (D-052, D-053) |
+| GET | `/api/accounts/me` | any logged-in user | read: my account, roles, contractor profile status (D-067) |
 | PUT | `/api/accounts/me` | any logged-in user | UpdateMyAccount (D-061) |
 | POST | `/api/contractor-profiles` | any logged-in user | 0.5 SubmitContractorProfile (also resubmit); body has `city`, `categoryIds`, `verificationDocumentUrls` |
 | PUT | `/api/contractor-profiles/me` | Contractor | UpdateContractorProfile (D-057) |
