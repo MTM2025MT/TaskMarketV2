@@ -11,12 +11,12 @@ _Last updated: 2026-11-18_
 | Phase 1 – Skeleton and identity (rows 0.1–0.8, P1, P2) | **Done** | `f11f429`, `d86eb92` (Swagger Authorize button) |
 | CI – GitHub Actions, gitleaks, Dependabot | **Done** | `74f5e8b`, `3d41b2a` |
 | Dependency updates (Dependabot PRs #1, #4, #3) | **Done** | `afec6ca`, `2345f52`, `2a831a5` |
-| Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9) | **Built + owner additions D-051…D-067 – awaiting merge** (PR #5, not merged) | branch `phase-2`: `3b129ee` (domain), `97e743c` (application + infrastructure), `3be2fc2` (API + tests + docs), `1b47b36` (owner additions), review changes |
+| Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9, owner additions D-051…D-067) | **Done** | PR #5, merge commit `7bca83a` (`3b129ee`, `97e743c`, `3be2fc2`, `1b47b36`, `d431234`, `1d26be6`) |
 | Phase 3 – Payment and work happy path | Not started | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests: 130 domain + 73 integration, all green locally; CI on PR #5.
+Tests: 130 domain + 73 integration, all green locally and in CI.
 
 ## What was built
 
@@ -182,9 +182,7 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-Owner review of the latest Phase 2 changes (D-060 to D-066; ⚠ D-061), CI on PR #5, then merge (only after owner
-approval).
-Then Phase 3 (spec §13): rows 2.1–2.3, 2.13–2.17, 2.24–2.27 and policies P10, P11, P16, P19, P20; `IPaymentGateway`
+Phase 3, after the owner's go-ahead (spec §13): rows 2.1–2.3, 2.13–2.17, 2.24–2.27 and policies P10, P11, P16, P19, P20; `IPaymentGateway`
 + `FakePaymentGateway`; add `HireCancelled` to P9 (D-045); ratings and past jobs in the contractor read models (D-048).
 
 ## Open items
