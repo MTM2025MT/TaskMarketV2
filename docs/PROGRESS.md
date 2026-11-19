@@ -13,11 +13,12 @@ _Last updated: 2026-11-19_
 | Dependency updates (Dependabot PRs #1, #4, #3) | **Done** | `afec6ca`, `2345f52`, `2a831a5` |
 | Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9, owner additions D-051…D-067) | **Done** | PR #5, merge commit `7bca83a` (`3b129ee`, `97e743c`, `3be2fc2`, `1b47b36`, `d431234`, `1d26be6`) |
 | Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | **Done.** Owner review 2026-11-19 applied (D-073, D-079, D-083, D-086…D-090) | PR #7, merge commit `858fa3e` (`840b58c`, `5147a0d`, `9528173`, `cb526c2`, `8079338`; review: `6a43900`, `b931871`, `3cee482`, `84e301f`) |
+| Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | `506499d`, `3e980b9`, `3fbebfc` (PR #9) |
 | Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069) | Not started; waits for the owner | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests on `main`: 180 domain + 137 integration, green locally and in CI (Phase 2 ended at 130 + 73).
+Tests: 196 domain + 155 integration, green locally (Phase 2 ended at 130 + 73).
 
 ## What was built
 
@@ -80,8 +81,8 @@ Tests on `main`: 180 domain + 137 integration, green locally and in CI (Phase 2 
 
 **Phase 3a – owner review** (D-073, D-079, D-083 changed; D-086 … D-090; migration `Phase3aOwnerReview`)
 - Unknown capture outcomes: every automatic retry sends the same command with the same idempotency key, at most
-  `Marketplace:PaymentMaxRetries` (30) times; then the capture is failed with `NeedsAdmin`, the Admins are emailed, the
-  customer cannot start a new attempt (D-086) and P10 cancels the hire as usual. A test proves a lost response charges once.
+  `Marketplace:PaymentMaxRetries` (30) times (what follows was changed by the second review, below). A test proves a
+  lost response charges once.
 - `JobContract` has its own `Funded` status: `MarkContractFundedPolicy` on `EscrowFunded` → System `MarkContractFunded`,
   which checks the escrow (same contract, funded, amount = price) and otherwise refuses and alerts the Admins (D-079).
   EscrowPayment stays the only source of truth for money (D-089).
@@ -92,6 +93,20 @@ Tests on `main`: 180 domain + 137 integration, green locally and in CI (Phase 2 
 - Fake outcome `SucceedButResponseLost` for lost-response tests (D-090).
 - Checked once in the real app with Hangfire on a throwaway database: migration applied, both recurring jobs registered,
   a paid contract became `Funded`, an unpaid hire was cancelled, and a tampered contract was reported to the Admin.
+
+**Phase 3a – second owner review** (D-086 replaced, D-083 extended; D-091 … D-093; migration `Phase3aPaymentConfirmation`)
+- After the capture retries the escrow waits in `AwaitingConfirmation` instead of being locked for an Admin. The hourly
+  `payment-confirmation` job sends System `ConfirmEscrowCapture`, which asks `IPaymentGateway.GetOperationStatusAsync`
+  about the capture's own key: taken and hire active → `Funded`; taken but hire cancelled → automatic refund with System
+  `RefundEscrowInFull` (row 2.8, built early, D-091); failed → unlocked (or the hire is cancelled if the window is over);
+  unknown for 3 days → Admins alerted (D-086, D-092, D-093).
+- Confirmation deadline = ScheduledDate − 6 hours: before it the hire is not cancelled while the escrow waits; at it the
+  hire is cancelled and both sides are told the job will not happen (also when the job is tomorrow and the window is not
+  over yet). `RecheckHireAfterPaymentChangePolicy` schedules this.
+- A new payment attempt first voids the previous hold, so the customer never has two holds (D-083).
+- Fake gateway: status lookup, `StatusLookupDown` ("gateway down"), `SucceedButNeverAnswer`, configurable refund outcome.
+- Tests for every branch, including "gateway down then back" and "job is tomorrow and the gateway never answers".
+  Checked once in the real app with Hangfire: a capture that never answered was confirmed by the job and funded.
 
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
@@ -104,7 +119,7 @@ Tests on `main`: 180 domain + 137 integration, green locally and in CI (Phase 2 
 
 System commands (SendVerificationToken, ActivateContractor, ExpireDirectOffer, MatchContractors, RejectOtherBids,
 CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel, CaptureEscrowFunds, CancelHire, MarkContractFunded,
-VoidAuthorization, ReconcileEscrowFunding) are never exposed; a test checks that no write route can set a contract to
+VoidAuthorization, ReconcileEscrowFunding, ConfirmEscrowCapture, RefundEscrowInFull) are never exposed; a test checks that no write route can set a contract to
 Funded. List endpoints take
 `?page=&pageSize=` (max 100).
 
@@ -194,13 +209,16 @@ dotnet run --project src/TaskMarket.Api --launch-profile http
   `budget` on drafts; `note` on offers, bids and counters.
 - Payments use `FakePaymentGateway`; no real money moves. Any non-empty `paymentMethodToken` works. To simulate problems,
   set `Payments:Fake:AuthorizeOutcome` or `Payments:Fake:CaptureOutcome` to `Succeed`, `Decline`, `Unavailable` or
-  `SucceedButResponseLost` in `appsettings.Development.json` (no restart needed). Void always succeeds. The API refuses to
+  `SucceedButResponseLost` or `SucceedButNeverAnswer` in `appsettings.Development.json` (no restart needed);
+  `Payments:Fake:RefundOutcome` likewise, and `Payments:Fake:StatusLookupDown` = true makes every status lookup answer
+  Unknown. Void always succeeds. The API refuses to
   start in Production with the fake unless `Payments:Fake:AllowInProduction` is true (D-082).
 - After authorizing, the capture runs through the outbox (up to about 10 seconds), then the contract becomes `Funded`;
   read `GET /api/job-contracts/{id}`.
 - Payment settings not in spec §10: `Marketplace:PaymentRetryDelay` (1 minute), `Marketplace:PaymentMaxRetries` (30),
-  `Payments:Reconciliation:Cron` (`0 3 * * *`, UTC) and `Payments:Reconciliation:GracePeriod` (1 hour). Admin alerts go to
-  every Admin account's email (`App_Data/mail` locally).
+  `Marketplace:PaymentConfirmationCutoff` (6 hours), `Marketplace:PaymentConfirmationMaxDuration` (3 days),
+  `Payments:Confirmation:Cron` (`0 * * * *`, UTC), `Payments:Reconciliation:Cron` (`0 3 * * *`, UTC) and
+  `Payments:Reconciliation:GracePeriod` (1 hour). Admin alerts go to every Admin account's email (`App_Data/mail` locally).
 
 Tests:
 
@@ -224,8 +242,8 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. Owner reviews the decisions added while applying the review, marked **needs owner review**: D-083 (two cases),
-   D-086, D-087, D-088.
+1. Owner reviews the decisions marked **needs owner review**: D-083 (two cases), D-086 (failure confirmed after the
+   window), D-092 (what a real adapter may call "Failed").
 2. Phase 3b (D-069), only when the owner starts it: rows 2.13–2.17 and 2.24–2.27, policies P16, P19, P20, the review
    `Comment`, `RatingAvg` and `ReviewCount`, and past jobs in the contractor read models (D-048). StartWork checks
    `JobContract.Status`; release and payout check the EscrowPayment state (D-089); the reconciliation pairs must be
@@ -240,10 +258,10 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 - Test projects are on xunit v2 with `xunit.runner.visualstudio` 4.x (which targets xunit v3). Works today
   (all tests discovered); consider migrating to xunit v3.
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
-- Phase 3a: an escrow with `NeedsAdmin` (unknown capture, failed void) can only be fixed in the database for now; Admin
-  payment endpoints come with Phase 4 (D-086, D-088).
-- Phase 3a: when a customer authorizes again after a declined capture, the hold of the earlier attempt is not voided;
-  only the latest attempt is voided at cancellation (D-083).
+- Phase 3a: an escrow with `NeedsAdmin` (capture unconfirmed after 3 days, failed void, failed refund) can only be fixed
+  in the database for now; Admin payment endpoints come with Phase 4 (D-086, D-088).
+- **Phase 5 (real gateway):** besides asking `GetOperationStatusAsync` every hour, handle the provider's webhooks to learn
+  payment results (capture, void, refund) as soon as they are known (D-086, D-092).
 - Phase 3a: contracts hired before migration `Phase3aPayments` have no P10 timer (D-076); recreate the local database.
 - Phase 3a: P12 (no-show timer on `EscrowFunded`) belongs to Phase 4, so `EscrowFunded` triggers only MarkContractFunded
   and emails for now.
