@@ -32,13 +32,27 @@ public sealed class ScheduledCommandJob(ISender sender, ILogger<ScheduledCommand
     }
 }
 
+public static class HangfireSchedule
+{
+    /// <summary>
+    /// Hangfire keeps schedule times in whole seconds and drops the fraction, so a job could run up to a second before
+    /// its deadline, find that the deadline has not passed, and do nothing, with no later run. Rounding up prevents that (D-085).
+    /// </summary>
+    public static DateTimeOffset NotBefore(DateTime runAtUtc)
+    {
+        var runAt = new DateTimeOffset(DateTime.SpecifyKind(runAtUtc, DateTimeKind.Utc));
+        var fraction = runAt.Ticks % TimeSpan.TicksPerSecond;
+        return fraction == 0 ? runAt : runAt.AddTicks(TimeSpan.TicksPerSecond - fraction);
+    }
+}
+
 internal sealed class HangfireJobScheduler(IBackgroundJobClient client) : IJobScheduler
 {
     public string Schedule<TCommand>(TCommand command, DateTime runAtUtc)
         where TCommand : IBaseCommand =>
         client.Schedule<ScheduledCommandJob>(
             job => job.RunAsync(command, CancellationToken.None),
-            new DateTimeOffset(DateTime.SpecifyKind(runAtUtc, DateTimeKind.Utc)));
+            HangfireSchedule.NotBefore(runAtUtc));
 
     public void Cancel(string jobId) => client.Delete(jobId);
 }
