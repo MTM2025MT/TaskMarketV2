@@ -76,6 +76,63 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
         }
     }
 
+    public async Task NotifyEscrowFundedAsync(Guid jobContractId, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.CustomerAccountId, "Payment received",
+            $"Your payment for \"{title}\" is now held in escrow.", cancellationToken);
+        await SendIfKnownAsync(contract.ContractorAccountId, "The job is funded",
+            $"The customer's payment for \"{title}\" is now held in escrow.", cancellationToken);
+    }
+
+    public async Task NotifyEscrowFundingFailedAsync(Guid jobContractId, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.CustomerAccountId, "Your payment did not go through",
+            $"We could not take your payment for \"{title}\". Please pay again before the payment window ends, or the hire will be cancelled.",
+            cancellationToken);
+    }
+
+    public async Task NotifyHireCancelledAsync(
+        Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken)
+    {
+        var title = await TaskTitleAsync(taskId, cancellationToken);
+        await SendIfKnownAsync(customerAccountId, "Your hire was cancelled",
+            $"The payment for \"{title}\" was not completed in time, so the hire was cancelled and the task is back in your drafts.",
+            cancellationToken);
+        await SendIfKnownAsync(contractorAccountId, "A hire was cancelled",
+            $"The customer did not complete the payment for \"{title}\" in time, so the hire was cancelled.", cancellationToken);
+    }
+
+    private Task<ContractParties?> ContractPartiesAsync(Guid jobContractId, CancellationToken cancellationToken) =>
+        dbContext.JobContracts.AsNoTracking()
+            .Where(c => c.Id == jobContractId)
+            .Select(c => new ContractParties(c.TaskId, c.CustomerAccountId, c.ContractorAccountId))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private async Task SendIfKnownAsync(Guid accountId, string subject, string text, CancellationToken cancellationToken)
+    {
+        var email = await EmailOfAsync(accountId, cancellationToken);
+        if (email is not null)
+        {
+            await SendAsync(email, subject, text, cancellationToken);
+        }
+    }
+
+    private sealed record ContractParties(Guid TaskId, Guid CustomerAccountId, Guid ContractorAccountId);
+
     private async Task<string> TaskTitleAsync(Guid taskId, CancellationToken cancellationToken) =>
         await dbContext.Tasks.AsNoTracking().Where(t => t.Id == taskId).Select(t => t.Title).FirstOrDefaultAsync(cancellationToken)
         ?? "your task";

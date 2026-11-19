@@ -13,4 +13,14 @@ public interface INotificationService
 
     Task NotifyContractorHiredAsync(
         Guid jobContractId, Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken);
+
+    /// <summary>2.2: tell both sides that the money is in escrow.</summary>
+    Task NotifyEscrowFundedAsync(Guid jobContractId, CancellationToken cancellationToken);
+
+    /// <summary>2.2: tell the customer that the capture failed and they can pay again within the payment window.</summary>
+    Task NotifyEscrowFundingFailedAsync(Guid jobContractId, CancellationToken cancellationToken);
+
+    /// <summary>2.3: tell both sides that the hire was cancelled because escrow was not funded in time.</summary>
+    Task NotifyHireCancelledAsync(
+        Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken);
 }

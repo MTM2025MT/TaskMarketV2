@@ -4,6 +4,8 @@ namespace TaskMarket.Application.Execution.Abstractions;
 
 public interface IJobContractRepository
 {
+    Task<JobContract?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
+
     /// <summary>The contract created from the accepted DirectOffer or Bid, if any (HireContractor idempotency).</summary>
     Task<JobContract?> GetBySourceIdAsync(Guid sourceId, CancellationToken cancellationToken);
 

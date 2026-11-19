@@ -7,6 +7,12 @@ public interface IUnitOfWork
 
     /// <summary>Starts a database transaction. Disposing without commit rolls back.</summary>
     Task<IUnitOfWorkTransaction> BeginTransactionAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Starts a transaction that holds an exclusive lock on <paramref name="lockName"/> until it ends, so two operations
+    /// that check each other's state run one after the other (D-074). Load the aggregates after this call.
+    /// </summary>
+    Task<IUnitOfWorkTransaction> BeginExclusiveTransactionAsync(string lockName, CancellationToken cancellationToken);
 }
 
 public interface IUnitOfWorkTransaction : IAsyncDisposable
