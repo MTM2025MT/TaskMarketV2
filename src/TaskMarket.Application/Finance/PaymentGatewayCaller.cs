@@ -23,4 +23,19 @@ internal static class PaymentGatewayCaller
             return PaymentGatewayResult.Unavailable;
         }
     }
+
+    /// <summary>Asks the gateway about an operation by its key (D-092). A provider failure means Unknown: ask again later.</summary>
+    public static async Task<PaymentOperationStatusResult> GetStatusAsync(
+        IPaymentGateway gateway, string idempotencyKey, ILogger logger, Guid escrowPaymentId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await gateway.GetOperationStatusAsync(idempotencyKey, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "Payment gateway status check failed for escrow payment {EscrowPaymentId}", escrowPaymentId);
+            return PaymentOperationStatusResult.Unknown;
+        }
+    }
 }

@@ -18,8 +18,8 @@ public interface INotificationService
     Task NotifyEscrowFundedAsync(Guid jobContractId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// 2.2: tell the customer that the capture failed and they can pay again within the payment window. Nothing is sent
-    /// when the hire is cancelled or the window is over (the cancellation email follows instead).
+    /// 2.2 (and D-094): tell the customer that the payment did not go through and they can pay again within the payment
+    /// window. Nothing is sent when the hire is cancelled or the window is over (the cancellation email follows instead).
     /// </summary>
     Task NotifyEscrowFundingFailedAsync(Guid jobContractId, CancellationToken cancellationToken);
 

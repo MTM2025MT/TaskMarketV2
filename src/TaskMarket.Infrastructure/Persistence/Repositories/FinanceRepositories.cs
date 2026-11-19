@@ -14,10 +14,14 @@ internal sealed class EscrowPaymentRepository(AppDbContext dbContext) : IEscrowP
 
     public void Add(EscrowPayment payment) => dbContext.EscrowPayments.Add(payment);
 
-    public async Task<IReadOnlyList<Guid>> GetIdsAwaitingConfirmationAsync(CancellationToken cancellationToken) =>
+    public async Task<IReadOnlyList<PendingPaymentConfirmation>> GetAwaitingConfirmationAsync(
+        DateTime authorizationInFlightBeforeUtc, CancellationToken cancellationToken) =>
         await dbContext.EscrowPayments.AsNoTracking()
-            .Where(x => x.Status == EscrowPaymentStatus.AwaitingConfirmation && !x.NeedsAdmin)
-            .OrderBy(x => x.ConfirmationStartedAtUtc)
-            .Select(x => x.Id)
+            .Where(x => !x.NeedsAdmin
+                        && (x.Status == EscrowPaymentStatus.AwaitingConfirmation
+                            || (x.Status == EscrowPaymentStatus.Authorizing
+                                && (x.ConfirmationStartedAtUtc != null || x.UpdatedAtUtc <= authorizationInFlightBeforeUtc))))
+            .OrderBy(x => x.UpdatedAtUtc)
+            .Select(x => new PendingPaymentConfirmation(x.Id, x.Status == EscrowPaymentStatus.AwaitingConfirmation))
             .ToListAsync(cancellationToken);
 }

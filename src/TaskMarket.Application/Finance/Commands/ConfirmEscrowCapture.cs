@@ -50,7 +50,8 @@ public sealed class ConfirmEscrowCaptureHandler(
             return Result.Success; // settled, or handed to the Admins
         }
 
-        var status = await AskGatewayAsync(payment, cancellationToken);
+        var status = await PaymentGatewayCaller.GetStatusAsync(
+            gateway, payment.CaptureIdempotencyKey(), logger, payment.Id, cancellationToken);
         var needsRefund = false;
 
         await using (var transaction = await unitOfWork.BeginExclusiveTransactionAsync(
@@ -95,18 +96,5 @@ public sealed class ConfirmEscrowCaptureHandler(
         }
 
         return Result.Success;
-    }
-
-    private async Task<PaymentOperationStatusResult> AskGatewayAsync(EscrowPayment payment, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await gateway.GetOperationStatusAsync(payment.CaptureIdempotencyKey(), cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(ex, "Payment gateway status check failed for escrow payment {EscrowPaymentId}", payment.Id);
-            return PaymentOperationStatusResult.Unknown;
-        }
     }
 }

@@ -394,8 +394,8 @@ is reached at the end of Phase 3b.
 
 The owner was away during this phase and asked for the safest option that matches the spec, marked for review. The owner
 reviewed them on 2026-11-19: most were approved, and D-073, D-079 and D-083 were changed (see each entry). A second review
-the same day approved D-087 and D-088 and changed D-086 and D-083 again. Entries still marked **needs owner review** are
-choices made while applying those changes.
+the same day approved D-087 and D-088 and changed D-086 and D-083 again. A third review approved D-086, D-083 and D-092
+and asked for D-094. No Phase 3a entry is waiting for review.
 
 **D-070 · 2026-11-19 · EscrowPayment is created by the first AuthorizePaymentMethod and has two in-progress states**
 Reason: §7 has no creation event. The row (one per contract, unique index) is saved before the gateway is called, so the
@@ -421,8 +421,8 @@ retry schedule. Not after a capture with an unknown outcome (D-086).
 **✅ Approved by owner, 2026-11-19.**
 
 **D-073 · 2026-11-19 · Unknown gateway outcomes: same key, at most `PaymentMaxRetries` (30) retries, then Admin**
-Reason: after a timeout the money may or may not have moved. An unknown authorization returns 503 and the customer's retry
-uses the same key. An unknown capture is repeated every `Marketplace:PaymentRetryDelay` (1 minute) by sending the same
+Reason: after a timeout the money may or may not have moved. An unknown authorization returns 503; since the third review
+it waits for confirmation and the customer's retry first asks the gateway about that key (D-094). An unknown capture is repeated every `Marketplace:PaymentRetryDelay` (1 minute) by sending the same
 `CaptureEscrowFunds` command again, so **every automatic retry uses the same idempotency key** and a lost response can
 never cause a second charge; a new key is used only when the customer starts a new attempt (D-071). The retries are
 counted on the EscrowPayment (`GatewayRetryCount`). After `Marketplace:PaymentMaxRetries` retries (default 30, so 31 calls
@@ -513,8 +513,8 @@ and on `EscrowFundingFailed` sends the System command `VoidAuthorization(JobCont
 - `Authorized`, or `FundingFailed` whose hold was not voided yet: the hold is voided → `Voided`, event `AuthorizationVoided`.
 - The provider declines, or gives no answer within `PaymentMaxRetries` (same key, D-073) → `VoidFailed`, `NeedsAdmin`, event
   `AuthorizationVoidFailed`, every Admin is emailed.
-- `Authorizing` (the authorization itself never got an answer): there is no reference to void, so it goes straight to
-  `VoidFailed` with code `authorization_outcome_unknown` and the Admins are emailed.
+- An authorization that never got an answer (`Authorizing`) is **not** failed at cancellation any more: the hourly job asks
+  the gateway about it and voids its hold if it was granted (D-094, third review; was: `VoidFailed` and an Admin alert).
 - A capture waiting for confirmation (D-086) is **not** voided at cancellation, because voiding could hide a charge. The
   confirmation decides: taken → refunded (D-091); failed → `EscrowFundingFailed`, and this policy then voids the hold.
 - No escrow, a declined authorization, or a funded escrow: nothing to do.
@@ -529,8 +529,8 @@ until the hold is released. A declined authorization holds nothing, so nothing i
 Changed on owner review, 2026-11-19 (was: no void), and on the second review (void before a new attempt).
 **⚠ Spec conflict:** the command, the events `AuthorizationVoided` / `AuthorizationVoidFailed` and the policy are not in §7
 and §8, and the operation is not in §12 (requested by the owner).
-**needs owner review:** the `Authorizing` case above, and that a declined void before a new attempt blocks the customer
-(rather than letting a second hold happen).
+**✅ Approved by owner, 2026-11-19** (third review), including that a declined void before a new attempt blocks the
+customer rather than letting a second hold happen. The `Authorizing` case is now D-094.
 
 **D-084 · 2026-11-19 · `IPaymentGateway` has only the operations in use**
 Reason: same reasoning as D-025. Phase 3a has Authorize, Capture, VoidAuthorization (D-083), Refund (D-091) and
@@ -572,8 +572,8 @@ hire that was cancelled at the same moment.
 Migration `Phase3aPaymentConfirmation` moves escrows failed under the previous rule into `AwaitingConfirmation`.
 **⚠ Spec conflict:** the status, the command, the events `EscrowAwaitingConfirmation` / `EscrowConfirmationTimedOut`, the
 `PaymentUnconfirmed` flag, the policy and both settings are not in §7, §8 and §10 (requested by the owner).
-**needs owner review:** that a failure confirmed after the payment window has ended cancels the hire at once instead of
-giving the customer more time to pay (the window rule of row 2.1 is kept).
+**✅ Approved by owner, 2026-11-19** (third review), including that a failure confirmed after the payment window has ended
+cancels the hire at once instead of giving the customer more time to pay (the window rule of row 2.1 is kept).
 
 **D-087 · 2026-11-19 · Daily payment reconciliation**
 Reason (owner request). A Hangfire recurring job (`payment-reconciliation`) sends the System command
@@ -630,13 +630,39 @@ Succeeded, a declined key or a key it never received → Failed (`fake_not_found
 `Payments:Fake:StatusLookupDown` is true ("gateway down"). New fake outcome `SucceedButNeverAnswer`: the operation is
 carried out but no call with that key ever answers, so only the status lookup reveals it.
 **⚠ Spec conflict:** the operation is not in §12 (requested by the owner).
-**needs owner review:** "never received → Failed" is right for the fake; a real adapter (Phase 5) must answer Failed only
-when the provider is sure no money moved, and Unknown otherwise.
+"Never received → Failed" is right for the fake; a real adapter (Phase 5) must answer Failed only when the provider is sure
+no money moved, and Unknown otherwise.
+**✅ Approved by owner, 2026-11-19** (third review).
 
 **D-093 · 2026-11-19 · Hourly payment-confirmation job and its settings**
 Reason (owner decision: "every hour", 6 hours, 3 days, all in config). Hangfire recurring job `payment-confirmation`
 (`Payments:Confirmation:Cron`, default `0 * * * *`, UTC) sends `ConfirmEscrowCapture` for every escrow in
-`AwaitingConfirmation` without `NeedsAdmin`, each in its own scope so one failure does not stop the others; the next run is
-the retry. `Marketplace:PaymentConfirmationCutoff` = 6 hours, `Marketplace:PaymentConfirmationMaxDuration` = 3 days.
+`AwaitingConfirmation`, and `ConfirmEscrowAuthorization` for every unconfirmed authorization (D-094), without `NeedsAdmin`,
+each in its own scope so one failure does not stop the others; the next run is the retry. `Marketplace:PaymentConfirmationCutoff` = 6 hours, `Marketplace:PaymentConfirmationMaxDuration` = 3 days.
 Checked by integration tests and once in the real app with Hangfire (a capture that never answered was funded by the job).
 **⚠ Spec conflict:** the job and the settings are not in §10 (requested by the owner).
+
+**D-094 · 2026-11-19 · An authorization that never answered is confirmed like a capture**
+Reason (owner decision on the third review; closes the open `Authorizing` case of D-083). When AuthorizePaymentMethod gets
+no answer it still returns 503, but the attempt now waits for confirmation: it stays `Authorizing` with
+`ConfirmationStartedAtUtc` set and raises `EscrowAwaitingConfirmation`, so the same deadlines as D-086 apply. Both the
+customer's retry and the hourly job (D-093) ask `GetOperationStatusAsync` about the authorization's own key
+(`{EscrowPaymentId}:authorize-{n}`):
+- **Succeeded:** the hold is not used. The attempt fails (`PaymentAuthorizationFailed`, code `authorization_confirmed_late`)
+  and its hold is voided before any new attempt (D-083): the retry voids it and then starts attempt n+1; the job voids it at
+  once. If that void gets no answer, the next attempt or the cancellation voids it with the same key; if it is declined, the
+  Admins are emailed.
+- **Failed:** the attempt fails (`PaymentAuthorizationFailed`) and a new attempt may start.
+- **Unknown:** the retry answers 503 and starts nothing; the job asks again next hour.
+Same deadlines as D-086: before the confirmation deadline the hire is not cancelled; at the deadline it is cancelled with
+`PaymentUnconfirmed` (both sides emailed); the job keeps asking after that and voids a hold it finds; after
+`PaymentConfirmationMaxDuration` (3 days) `NeedsAdmin` is set and `EscrowConfirmationTimedOut` emails the Admins. When the job
+finds the result (`PaymentAuthorizationFailed` with `ConfirmedLater`), the customer is emailed to pay again, and
+`RecheckHireAfterPaymentChangePolicy` cancels the hire at once if the payment window has already ended (approved D-086 rule).
+A plain `Authorizing` without `ConfirmationStartedAtUtc` is a call still in flight; the customer's retry resumes it with the
+same key as before. If it is still in flight after `Payments:Reconciliation:GracePeriod` (1 hour, for example after a
+crash), the job marks it as waiting for confirmation and checks it the same way.
+Tests: retry after a granted, a failed and an unknown authorization; gateway down then back; job tomorrow with no answer;
+a hold found after cancellation; a failure found after the window; an authorization left in flight.
+**⚠ Spec conflict:** the command `ConfirmEscrowAuthorization` and the `ConfirmedLater` flag are not in §7 (requested by the
+owner).

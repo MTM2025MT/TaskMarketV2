@@ -233,25 +233,6 @@ public sealed partial class PaymentFlowTests
         AdminAlertsAbout(hire.ContractId).ShouldHaveSingleItem();
     }
 
-    // No reference exists for an authorization that never got an answer, so nothing can be voided: Admins are told.
-    [Fact]
-    public async Task Hire_cancelled_while_the_authorization_outcome_is_unknown_alerts_Admins()
-    {
-        var hire = await HireByDirectOfferAsync();
-        UseGateway(authorize: FakePaymentOutcome.Unavailable);
-        (await AuthorizeAsync(hire)).StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        factory.Clock.Advance(PastPaymentWindow);
-        await SendAsync(new CancelHire(hire.ContractId));
-
-        await factory.DrainOutboxAsync();
-
-        var payment = await PaymentAsync(hire);
-        payment.Status.ShouldBe(EscrowPaymentStatus.VoidFailed);
-        payment.LastFailureCode.ShouldBe(EscrowPayment.AuthorizationOutcomeUnknownCode);
-        GatewayCalls(payment).ShouldNotContain(c => c.Operation == FakePaymentGateway.VoidOperation);
-        AdminAlertsAbout(hire.ContractId).ShouldHaveSingleItem();
-    }
-
     // ---- D-087: daily reconciliation
 
     [Fact]

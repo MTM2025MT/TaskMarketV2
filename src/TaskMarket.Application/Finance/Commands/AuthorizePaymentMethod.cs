@@ -16,7 +16,8 @@ public sealed record AuthorizePaymentMethodResult(Guid EscrowPaymentId, string S
 /// 2.1 Customer AuthorizePaymentMethod (calls the gateway) -> PaymentMethodAuthorized / PaymentAuthorizationFailed.
 /// Only the contract's customer, only within the payment window. The attempt is saved before the gateway is called,
 /// and a declined attempt is saved before the error is returned (D-077). A new attempt first voids the hold of the
-/// previous one (D-083), and is refused while an earlier capture waits for confirmation (D-086).
+/// previous one (D-083), and is refused while an earlier capture waits for confirmation (D-086). An authorization that
+/// never answered is first resolved with the gateway's status check (D-094).
 /// </summary>
 public sealed record AuthorizePaymentMethod(Guid CustomerAccountId, Guid JobContractId, string PaymentMethodToken)
     : ICommand<ErrorOr<AuthorizePaymentMethodResult>>;
@@ -78,6 +79,15 @@ public sealed class AuthorizePaymentMethodHandler(
         }
         else
         {
+            if (payment.IsAuthorizationUnconfirmed)
+            {
+                var resolved = await ResolveUnconfirmedAuthorizationAsync(payment, cancellationToken);
+                if (resolved.IsError)
+                {
+                    return resolved.Errors;
+                }
+            }
+
             if (payment.HasHoldToVoidBeforeNewAttempt)
             {
                 var released = await VoidPreviousHoldAsync(payment, cancellationToken);
@@ -115,7 +125,34 @@ public sealed class AuthorizePaymentMethodHandler(
                 return DomainErrors.EscrowPayment.AuthorizationDeclined;
 
             default:
-                return DomainErrors.EscrowPayment.GatewayUnavailable; // stays Authorizing; a retry repeats the same key
+                // D-094: the attempt waits for confirmation; the retry or the hourly job asks the gateway about this key.
+                payment.RecordAuthorizationOutcomeUnknown(attempt, clock.UtcNow);
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                return DomainErrors.EscrowPayment.GatewayUnavailable;
+        }
+    }
+
+    /// <summary>
+    /// D-094: the previous authorization never answered, so ask the gateway about its key before anything else.
+    /// Granted: its hold is voided next (D-083). Not granted: a new attempt may start. Unknown: 503, nothing changes.
+    /// </summary>
+    private async Task<ErrorOr<Success>> ResolveUnconfirmedAuthorizationAsync(EscrowPayment payment, CancellationToken cancellationToken)
+    {
+        var status = await PaymentGatewayCaller.GetStatusAsync(
+            gateway, payment.AuthorizationIdempotencyKey(), logger, payment.Id, cancellationToken);
+
+        switch (status.Status)
+        {
+            case PaymentOperationStatus.Succeeded:
+                payment.RecordAuthorizationConfirmedSucceeded(status.Reference!, confirmedLater: false, clock.UtcNow);
+                return Result.Success;
+
+            case PaymentOperationStatus.Failed:
+                payment.RecordAuthorizationConfirmedFailed(status.FailureCode ?? "authorization_failed", confirmedLater: false, clock.UtcNow);
+                return Result.Success;
+
+            default:
+                return DomainErrors.EscrowPayment.GatewayUnavailable;
         }
     }
 

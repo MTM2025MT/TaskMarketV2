@@ -22,15 +22,29 @@ public sealed class NotifyEscrowFundingFailedHandler(INotificationService notifi
         notifications.NotifyEscrowFundingFailedAsync(domainEvent.JobContractId, cancellationToken);
 }
 
-/// <summary>D-086: the gateway never confirmed a capture within PaymentConfirmationMaxDuration.</summary>
+/// <summary>
+/// D-094: an authorization that never answered was resolved in the background, so the customer, who saw a 503, is told
+/// to pay again (nothing is sent once the hire is cancelled or the window is over). A decline seen at once needs no email.
+/// </summary>
+public sealed class NotifyAuthorizationResolvedLaterHandler(INotificationService notifications)
+    : IDomainEventHandler<PaymentAuthorizationFailed>
+{
+    public Task Handle(PaymentAuthorizationFailed domainEvent, CancellationToken cancellationToken) =>
+        domainEvent.ConfirmedLater
+            ? notifications.NotifyEscrowFundingFailedAsync(domainEvent.JobContractId, cancellationToken)
+            : Task.CompletedTask;
+}
+
+/// <summary>D-086, D-094: the gateway never confirmed a capture or authorization within PaymentConfirmationMaxDuration.</summary>
 public sealed class AlertAdminsOfUnconfirmedCaptureHandler(INotificationService notifications)
     : IDomainEventHandler<EscrowConfirmationTimedOut>
 {
     public Task Handle(EscrowConfirmationTimedOut domainEvent, CancellationToken cancellationToken) =>
         notifications.NotifyAdminsOfPaymentProblemsAsync(
             [new PaymentProblem(PaymentProblemKind.CaptureUnconfirmed, domainEvent.JobContractId, domainEvent.EscrowPaymentId,
-                $"The capture for authorization attempt {domainEvent.AuthorizationAttempt} is still unknown after every check. "
-                + "Ask the payment provider whether the money was taken; if it was and the hire is cancelled, refund it.")],
+                $"The payment of authorization attempt {domainEvent.AuthorizationAttempt} (authorization or capture) is still "
+                + "unknown after every check. Ask the payment provider whether money was held or taken; release or refund it "
+                + "if the hire is cancelled.")],
             cancellationToken);
 }
 
