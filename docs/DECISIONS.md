@@ -393,8 +393,9 @@ is reached at the end of Phase 3b.
 ## Phase 3a – payment and escrow funding
 
 The owner was away during this phase and asked for the safest option that matches the spec, marked for review. The owner
-reviewed them on 2026-11-19: most were approved, and D-073, D-079 and D-083 were changed (see each entry). Entries still
-marked **needs owner review** are choices made while applying those changes.
+reviewed them on 2026-11-19: most were approved, and D-073, D-079 and D-083 were changed (see each entry). A second review
+the same day approved D-087 and D-088 and changed D-086 and D-083 again. Entries still marked **needs owner review** are
+choices made while applying those changes.
 
 **D-070 · 2026-11-19 · EscrowPayment is created by the first AuthorizePaymentMethod and has two in-progress states**
 Reason: §7 has no creation event. The row (one per contract, unique index) is saved before the gateway is called, so the
@@ -425,14 +426,13 @@ uses the same key. An unknown capture is repeated every `Marketplace:PaymentRetr
 `CaptureEscrowFunds` command again, so **every automatic retry uses the same idempotency key** and a lost response can
 never cause a second charge; a new key is used only when the customer starts a new attempt (D-071). The retries are
 counted on the EscrowPayment (`GatewayRetryCount`). After `Marketplace:PaymentMaxRetries` retries (default 30, so 31 calls
-in about 30 minutes) the capture is recorded as failed: `EscrowFundingFailed` with `OutcomeUnknown = true` and code
-`capture_outcome_unknown`, `NeedsAdmin` is set, every Admin is emailed (D-088) and the customer is told not to pay again.
-While a capture is unresolved, CancelHire waits and checks again after `PaymentRetryDelay`, even past the payment window;
-once the capture has failed, the normal P10 cancellation goes ahead. If the capture succeeds instead, the contract is funded.
-Voids (D-083) follow the same rule.
+in about 30 minutes) the capture waits for confirmation (D-086). While a capture is being retried, CancelHire waits and
+checks again after `PaymentRetryDelay`, even past the payment window. If the capture succeeds instead, the contract is
+funded. Voids (D-083) and refunds (D-091) follow the same retry rule and alert the Admins when it runs out.
 Tests: a capture whose response was lost is retried with the same key and the fake shows exactly one charge; 31 unknown
-outcomes end in the Admin alert and P10 cancels the hire.
-Changed on owner review, 2026-11-19 (was: no limit). The 1-minute delay was approved as is.
+outcomes lead to `AwaitingConfirmation`.
+Changed on owner review, 2026-11-19 (was: no limit). The 1-minute delay was approved as is. Second review: what happens
+after the limit is now D-086 (was: failed with `NeedsAdmin` and an Admin alert).
 **⚠ Spec conflict:** `PaymentRetryDelay` and `PaymentMaxRetries` are not in §10 (the owner asked for `PaymentMaxRetries`).
 
 **D-074 · 2026-11-19 · CaptureEscrowFunds and CancelHire of one contract run one at a time**
@@ -491,12 +491,15 @@ status (now including `Funded`) and `fundedAtUtc`.
 **D-081 · 2026-11-19 · Payment notifications**
 Reason: §12 asks for notifications on payment. Email on EscrowFunded (both sides), EscrowFundingFailed (customer, because the
 capture runs in the background) and HireCancelled (both sides). A declined authorization needs no email: the customer gets
-the 409 at once. When a capture failed with an unknown outcome the customer gets a different email ("We could not confirm
-your payment ... do not pay again"). Admin alerts: D-088. Delivery is at-least-once (D-046).
+the 409 at once. The "pay again" email is not sent once the hire is cancelled or the payment window is over. When the hire
+is cancelled at the confirmation deadline (D-086) both sides are told the job will not happen because the payment could
+not be confirmed, and the customer that a later confirmed payment is refunded automatically; the refund itself is emailed
+too (D-091). Admin alerts: D-088. Delivery is at-least-once (D-046).
 
 **D-082 · 2026-11-19 · FakePaymentGateway: settings, and refused in Production**
-Reason: §3 asks for configurable success/failure. `Payments:Fake:AuthorizeOutcome` and `CaptureOutcome` are `Succeed`,
-`Decline`, `Unavailable` or `SucceedButResponseLost` (D-090) and apply without a restart. Void always succeeds (D-083). The
+Reason: §3 asks for configurable success/failure. `Payments:Fake:AuthorizeOutcome`, `CaptureOutcome` and `RefundOutcome`
+are `Succeed`, `Decline`, `Unavailable`, `SucceedButResponseLost` (D-090) or `SucceedButNeverAnswer` (D-092), and
+`StatusLookupDown` makes the status lookup answer Unknown; all apply without a restart. Void always succeeds (D-083). The
 fake moves no money, so an API running in the Production environment stops at startup unless
 `Payments:Fake:AllowInProduction` is true.
 **✅ Approved by owner, 2026-11-19.**
@@ -504,25 +507,34 @@ fake moves no money, so an API running in the Production environment stops at st
 **D-083 · 2026-11-19 · The authorization of a cancelled hire is voided**
 Reason (owner decision): a real provider keeps the hold on the customer's card until it expires. `IPaymentGateway` gains
 `VoidAuthorizationAsync` (a no-op success in `FakePaymentGateway`). A policy (`VoidAuthorizationPolicy`) on `HireCancelled`
-sends the System command `VoidAuthorization(JobContractId)`. It acts only when the contract is `HireCancelled` and an
-escrow exists, and like a capture it records `Voiding` before calling the gateway with key `{EscrowPaymentId}:void-{n}`:
-- `Authorized`, or `FundingFailed` after a definite decline: the hold is voided → `Voided`, event `AuthorizationVoided`.
+and on `EscrowFundingFailed` sends the System command `VoidAuthorization(JobContractId)`. It acts only when the contract is
+`HireCancelled` and an escrow exists, and like a capture it records `Voiding` before calling the gateway with key
+`{EscrowPaymentId}:void-{n}`:
+- `Authorized`, or `FundingFailed` whose hold was not voided yet: the hold is voided → `Voided`, event `AuthorizationVoided`.
 - The provider declines, or gives no answer within `PaymentMaxRetries` (same key, D-073) → `VoidFailed`, `NeedsAdmin`, event
   `AuthorizationVoidFailed`, every Admin is emailed.
 - `Authorizing` (the authorization itself never got an answer): there is no reference to void, so it goes straight to
   `VoidFailed` with code `authorization_outcome_unknown` and the Admins are emailed.
-- A capture with an unknown outcome (D-086) is **not** voided: voiding could hide a charge; the Admin was already alerted.
+- A capture waiting for confirmation (D-086) is **not** voided at cancellation, because voiding could hide a charge. The
+  confirmation decides: taken → refunded (D-091); failed → `EscrowFundingFailed`, and this policy then voids the hold.
 - No escrow, a declined authorization, or a funded escrow: nothing to do.
 Running it twice voids once. A voided or failed void is final; AuthorizePaymentMethod answers 409 `EscrowPayment.Closed`.
-Changed on owner review, 2026-11-19 (was: no void).
+
+**Before a new attempt** (second review): when the customer authorizes again after a failed capture, AuthorizePaymentMethod
+first voids the hold of the previous attempt (same key `void-{n}`), records `AuthorizationVoided` for that attempt, and only
+then starts attempt n+1, so the customer never has two holds on the card. The aggregate refuses a new attempt while that
+hold is not voided (409 `EscrowPayment.PreviousHoldNotReleased`). No answer from the provider: 503, and the customer's retry
+uses the same key. A declined void: 409 `PreviousHoldNotReleased` and every Admin is emailed; the customer cannot pay
+until the hold is released. A declined authorization holds nothing, so nothing is voided then.
+Changed on owner review, 2026-11-19 (was: no void), and on the second review (void before a new attempt).
 **⚠ Spec conflict:** the command, the events `AuthorizationVoided` / `AuthorizationVoidFailed` and the policy are not in §7
 and §8, and the operation is not in §12 (requested by the owner).
-**needs owner review:** the `Authorizing` case above, and that the hold of an earlier attempt is not voided when the
-customer authorizes again after a declined capture (D-072); only the latest attempt is voided at cancellation.
+**needs owner review:** the `Authorizing` case above, and that a declined void before a new attempt blocks the customer
+(rather than letting a second hold happen).
 
 **D-084 · 2026-11-19 · `IPaymentGateway` has only the operations in use**
-Reason: same reasoning as D-025. Phase 3a has Authorize, Capture and VoidAuthorization (D-083); payout comes with Phase 3b
-and refund and split with Phase 4, next to the rows that call them.
+Reason: same reasoning as D-025. Phase 3a has Authorize, Capture, VoidAuthorization (D-083), Refund (D-091) and
+GetOperationStatus (D-092); payout comes with Phase 3b and split with Phase 4, next to the rows that call them.
 
 **D-085 · 2026-11-19 · Timer jobs are scheduled on the next whole second**
 Reason: bug found by running the real app with Hangfire. Hangfire drops the fraction of a schedule time, so a job could run
@@ -534,13 +546,34 @@ can run up to a second late, never early.
 
 ## Phase 3a – owner review (2026-11-19)
 
-**D-086 · 2026-11-19 · No new payment attempt while a capture outcome is unknown**
-Reason: after the retries of D-073 run out, the money may have been taken. A new attempt uses a new key and could charge a
-second time, so AuthorizePaymentMethod answers 409 `EscrowPayment.PaymentUnderReview` while `NeedsAdmin` is set, and the
-authorization is not voided (D-083). The hire is then cancelled by P10 when the window ends, unless an Admin acts.
-There is no Admin action to clear `NeedsAdmin` yet; Admin payment endpoints come with Phase 4 (§13).
-**⚠ Spec conflict (possible):** row 2.2 says "retry within the payment window"; this blocks the retry in this one case.
-**needs owner review**
+**D-086 · 2026-11-19 · A capture with no answer waits for confirmation; the gateway is asked in the background**
+Reason (owner decision on the second review; replaces "lock the payment until an Admin checks it"). After the retries of
+D-073 run out the escrow moves to the new status `AwaitingConfirmation` (event `EscrowAwaitingConfirmation`,
+`ConfirmationStartedAtUtc`). Every hour (D-093) the System command `ConfirmEscrowCapture` asks the gateway about the
+capture's own idempotency key (`GetOperationStatusAsync`, D-092):
+- **Succeeded, contract still `AwaitingPayment`:** the escrow becomes `Funded` and raises `EscrowFunded`, so
+  MarkContractFunded and the emails follow as usual. This also works after the payment window, before the deadline.
+- **Succeeded, hire already cancelled:** the escrow becomes `Refunding` and the money is returned automatically (D-091).
+- **Failed:** `EscrowFundingFailed`; the payment is unlocked. If the hire is still active and the window open, the customer
+  can pay again (after the old hold is voided, D-083). If the window has already ended, `RecheckHireAfterPaymentChangePolicy`
+  sends CancelHire and the hire is cancelled at once (the normal P10 result). If the hire is already cancelled,
+  `VoidAuthorizationPolicy` releases the hold.
+- **Unknown:** ask again next hour. After `Marketplace:PaymentConfirmationMaxDuration` (3 days) counted from
+  `ConfirmationStartedAtUtc`, `NeedsAdmin` is set, `EscrowConfirmationTimedOut` emails every Admin, and the checks stop.
+The checks go on after the hire is cancelled. While the escrow waits, a new attempt is refused with 409
+`EscrowPayment.PaymentBeingConfirmed` (a new key could charge a second time).
+**Confirmation deadline** = ScheduledDate − `Marketplace:PaymentConfirmationCutoff` (6 hours). When the escrow starts
+waiting, `RecheckHireAfterPaymentChangePolicy` sends CancelHire, which schedules itself for the deadline; P10 at the end of
+the window does the same. Before the deadline CancelHire never cancels while the escrow waits. At the deadline, if it still
+waits, the hire is cancelled with `HireCancelled(PaymentUnconfirmed = true)`, even when the payment window is not over yet
+(a job tomorrow), and both sides are emailed that the job will not happen because the payment could not be confirmed.
+CancelHire and the confirmation result run under the contract's payment lock (D-074), so a confirmation can never fund a
+hire that was cancelled at the same moment.
+Migration `Phase3aPaymentConfirmation` moves escrows failed under the previous rule into `AwaitingConfirmation`.
+**⚠ Spec conflict:** the status, the command, the events `EscrowAwaitingConfirmation` / `EscrowConfirmationTimedOut`, the
+`PaymentUnconfirmed` flag, the policy and both settings are not in §7, §8 and §10 (requested by the owner).
+**needs owner review:** that a failure confirmed after the payment window has ended cancels the hire at once instead of
+giving the customer more time to pay (the window rule of row 2.1 is kept).
 
 **D-087 · 2026-11-19 · Daily payment reconciliation**
 Reason (owner request). A Hangfire recurring job (`payment-reconciliation`) sends the System command
@@ -548,19 +581,20 @@ Reason (owner request). A Hangfire recurring job (`payment-reconciliation`) send
 - a `Funded` contract whose escrow is missing, not `Funded`, or not the contract price;
 - a `Funded` escrow whose contract is not `Funded`, if it was funded more than `Payments:Reconciliation:GracePeriod`
   (1 hour) ago, so the few seconds the outbox needs are not a false alarm;
-- a capture or void still in progress with no change for the grace period (its retry job was lost).
+- a capture, void or refund (D-091) still in progress with no change for the grace period (its retry job was lost).
 It changes no state. Phase 3b must extend the pairs when contracts and escrow get later states (work started, released).
 Checked by an integration test and once in the real app with Hangfire (a tampered contract was reported within a minute).
 **⚠ Spec conflict:** the job, the command and both settings are not in the spec (requested by the owner).
-**needs owner review:** the 03:00 UTC time, the 1-hour grace period, and the extra "stuck in progress" check.
+**✅ Approved by owner, 2026-11-19.**
 
 **D-088 · 2026-11-19 · Admin alerts are emails to every Admin account**
 Reason: the owner asked to "notify Admin"; there are no Admin payment endpoints until Phase 4. `INotificationService` gains
 `NotifyAdminsOfPaymentProblemsAsync`, which emails every account with the Admin role ("TaskMarket: Payment needs
 attention"), listing kind, contract id, escrow id and a short text (at most 100 lines per email). Payment method tokens and
-gateway references are never included. Sent for: a capture with an unknown outcome (D-073), a failed void (D-083), a
-refused MarkContractFunded (D-079) and reconciliation findings (D-087). Delivery is at-least-once (D-046).
-**needs owner review** (email only; an Admin list or dashboard comes with Phase 4).
+gateway references are never included. Sent for: a capture still unconfirmed after 3 days (D-086), a failed void (D-083),
+a failed refund (D-091), a refused MarkContractFunded (D-079) and reconciliation findings (D-087). Delivery is
+at-least-once (D-046). An Admin list or dashboard comes with Phase 4.
+**✅ Approved by owner, 2026-11-19.**
 
 **D-089 · 2026-11-19 · EscrowPayment is the only source of truth for money**
 Reason (owner decision). `JobContract.Funded` is a copy for workflow decisions only:
@@ -568,7 +602,8 @@ Reason (owner decision). `JobContract.Funded` is a copy for workflow decisions o
 - MarkContractFunded checks that the escrow belongs to the contract and that the captured amount equals the contract price,
   otherwise it refuses and alerts the Admins.
 - The daily reconciliation (D-087) checks both directions and alerts the Admins on any mismatch.
-- Every decision that moves or protects money reads EscrowPayment: CancelHire already does (D-079). **In Phase 3b,
+- Every decision that moves or protects money reads EscrowPayment: CancelHire, ConfirmEscrowCapture and RefundEscrowInFull
+  already do (D-079, D-086, D-091). **In Phase 3b,
   releasing escrow and paying out (and in Phase 4, refunding and splitting) must check the EscrowPayment state, never the
   JobContract state.**
 
@@ -577,3 +612,31 @@ Reason: needed to prove that a lost response never charges twice (owner request)
 remembers its result, but answers "Unavailable". A retry with the same key gets the stored success; a new key would be
 applied again. `FakePaymentGateway.Applied` lists the operations that actually moved money, once per key.
 
+**D-091 · 2026-11-19 · A capture confirmed after its hire was cancelled is refunded with RefundEscrowInFull (row 2.8)**
+Reason (owner decision). `ConfirmEscrowCapture` moves the escrow to `Refunding` (no `EscrowFunded`, so the cancelled
+contract is not marked funded and nobody is told "payment received") and schedules the System command
+`RefundEscrowInFull`, the name of row 2.8. It calls `IPaymentGateway.RefundAsync` with key `{EscrowPaymentId}:refund-{n}`:
+success → `Refunded`, event `EscrowRefunded` (the §7 event), the customer is emailed; declined, or no answer within
+`PaymentMaxRetries` (same key) → `RefundFailed`, `NeedsAdmin`, event `EscrowRefundFailed`, every Admin is emailed. Running it
+twice refunds once. The fake refund outcome is configurable (`Payments:Fake:RefundOutcome`). The daily reconciliation also
+reports a refund stuck in progress (D-087).
+**⚠ Spec conflict:** row 2.8 belongs to Phase 4 (§13); only this trigger is built now, the P14/P17 triggers come in Phase 4.
+`EscrowRefundFailed` is not in §7.
+
+**D-092 · 2026-11-19 · `IPaymentGateway.GetOperationStatusAsync(idempotencyKey)`**
+Reason (owner decision). Returns `Succeeded` (with the provider's reference), `Failed` (with a code) or `Unknown`. It asks
+about an operation without repeating it. `FakePaymentGateway` answers from what it remembers: a key it carried out →
+Succeeded, a declined key or a key it never received → Failed (`fake_not_found`), and Unknown for every key while
+`Payments:Fake:StatusLookupDown` is true ("gateway down"). New fake outcome `SucceedButNeverAnswer`: the operation is
+carried out but no call with that key ever answers, so only the status lookup reveals it.
+**⚠ Spec conflict:** the operation is not in §12 (requested by the owner).
+**needs owner review:** "never received → Failed" is right for the fake; a real adapter (Phase 5) must answer Failed only
+when the provider is sure no money moved, and Unknown otherwise.
+
+**D-093 · 2026-11-19 · Hourly payment-confirmation job and its settings**
+Reason (owner decision: "every hour", 6 hours, 3 days, all in config). Hangfire recurring job `payment-confirmation`
+(`Payments:Confirmation:Cron`, default `0 * * * *`, UTC) sends `ConfirmEscrowCapture` for every escrow in
+`AwaitingConfirmation` without `NeedsAdmin`, each in its own scope so one failure does not stop the others; the next run is
+the retry. `Marketplace:PaymentConfirmationCutoff` = 6 hours, `Marketplace:PaymentConfirmationMaxDuration` = 3 days.
+Checked by integration tests and once in the real app with Hangfire (a capture that never answered was funded by the job).
+**⚠ Spec conflict:** the job and the settings are not in §10 (requested by the owner).

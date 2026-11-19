@@ -26,19 +26,53 @@ public sealed record EscrowFunded(
     decimal Amount) : DomainEvent;
 
 /// <summary>
-/// 2.2 CaptureEscrowFunds failed. A definite decline can be retried within the payment window (D-072).
-/// <paramref name="OutcomeUnknown"/> is true when the provider never answered within PaymentMaxRetries: the money may
-/// have moved, so an Admin must check it and the customer cannot start a new attempt (D-073).
+/// 2.2 CaptureEscrowFunds definitely failed: declined, or confirmed as failed after an unknown outcome (D-086). It can be
+/// retried within the payment window (D-072).
 /// </summary>
 public sealed record EscrowFundingFailed(
     Guid EscrowPaymentId,
     Guid JobContractId,
     Guid CustomerAccountId,
     int AuthorizationAttempt,
-    string FailureCode,
-    bool OutcomeUnknown = false) : DomainEvent;
+    string FailureCode) : DomainEvent;
 
-/// <summary>VoidAuthorization (D-083): the authorization hold of a cancelled hire was released.</summary>
+/// <summary>
+/// D-086: the capture gave no answer within PaymentMaxRetries. The gateway is asked for the result in the background, and
+/// the hire is cancelled at the confirmation deadline if it is still unknown then.
+/// </summary>
+public sealed record EscrowAwaitingConfirmation(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    int AuthorizationAttempt) : DomainEvent;
+
+/// <summary>D-086: the capture was still unknown after PaymentConfirmationMaxDuration. An Admin must check it.</summary>
+public sealed record EscrowConfirmationTimedOut(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    int AuthorizationAttempt) : DomainEvent;
+
+/// <summary>2.8 RefundEscrowInFull: the whole amount went back to the customer (D-091).</summary>
+public sealed record EscrowRefunded(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    decimal Amount) : DomainEvent;
+
+/// <summary>D-091: the refund was declined or never answered. An Admin must return the money.</summary>
+public sealed record EscrowRefundFailed(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    decimal Amount,
+    string FailureCode,
+    bool OutcomeUnknown) : DomainEvent;
+
+/// <summary>
+/// VoidAuthorization (D-083): an authorization hold was released, either for a cancelled hire or before the customer's
+/// next attempt.
+/// </summary>
 public sealed record AuthorizationVoided(
     Guid EscrowPaymentId,
     Guid JobContractId,

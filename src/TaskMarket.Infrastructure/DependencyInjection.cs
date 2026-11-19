@@ -168,6 +168,7 @@ public static class DependencyInjection
         services.AddScoped<OutboxProcessorJob>();
         services.AddScoped<ScheduledCommandJob>();
         services.AddScoped<PaymentReconciliationJob>();
+        services.AddScoped<PaymentConfirmationJob>();
 
         if (!configuration.GetValue("Hangfire:Enabled", true))
         {

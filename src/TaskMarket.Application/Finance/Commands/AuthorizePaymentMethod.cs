@@ -15,7 +15,8 @@ public sealed record AuthorizePaymentMethodResult(Guid EscrowPaymentId, string S
 /// <summary>
 /// 2.1 Customer AuthorizePaymentMethod (calls the gateway) -> PaymentMethodAuthorized / PaymentAuthorizationFailed.
 /// Only the contract's customer, only within the payment window. The attempt is saved before the gateway is called,
-/// and a declined attempt is saved before the error is returned (D-077).
+/// and a declined attempt is saved before the error is returned (D-077). A new attempt first voids the hold of the
+/// previous one (D-083), and is refused while an earlier capture waits for confirmation (D-086).
 /// </summary>
 public sealed record AuthorizePaymentMethod(Guid CustomerAccountId, Guid JobContractId, string PaymentMethodToken)
     : ICommand<ErrorOr<AuthorizePaymentMethodResult>>;
@@ -36,6 +37,7 @@ public sealed class AuthorizePaymentMethodHandler(
     IJobContractRepository contracts,
     IEscrowPaymentRepository payments,
     IPaymentGateway gateway,
+    INotificationService notifications,
     IUnitOfWork unitOfWork,
     IClock clock,
     ILogger<AuthorizePaymentMethodHandler> logger)
@@ -76,6 +78,15 @@ public sealed class AuthorizePaymentMethodHandler(
         }
         else
         {
+            if (payment.HasHoldToVoidBeforeNewAttempt)
+            {
+                var released = await VoidPreviousHoldAsync(payment, cancellationToken);
+                if (released.IsError)
+                {
+                    return released.Errors;
+                }
+            }
+
             var begun = payment.BeginAuthorization(now);
             if (begun.IsError)
             {
@@ -105,6 +116,37 @@ public sealed class AuthorizePaymentMethodHandler(
 
             default:
                 return DomainErrors.EscrowPayment.GatewayUnavailable; // stays Authorizing; a retry repeats the same key
+        }
+    }
+
+    /// <summary>
+    /// D-083: before a new attempt, the hold of the failed attempt is voided, so the customer never has two holds on the
+    /// card. Same key on every try. Unknown: 503, the customer tries again. Declined: refused and the Admins are told.
+    /// </summary>
+    private async Task<ErrorOr<Success>> VoidPreviousHoldAsync(EscrowPayment payment, CancellationToken cancellationToken)
+    {
+        var request = new VoidAuthorizationRequest(payment.VoidIdempotencyKey(), payment.GatewayAuthorizationReference!);
+        var result = await PaymentGatewayCaller.CallAsync(
+            () => gateway.VoidAuthorizationAsync(request, cancellationToken), logger, "void", payment.Id);
+
+        switch (result.Outcome)
+        {
+            case PaymentGatewayOutcome.Succeeded:
+                payment.RecordPreviousAuthorizationVoided(result.Reference!, clock.UtcNow);
+                return Result.Success;
+
+            case PaymentGatewayOutcome.Declined:
+                logger.LogError("Previous hold of escrow payment {EscrowPaymentId} could not be voided: {Code}",
+                    payment.Id, result.FailureCode);
+                await notifications.NotifyAdminsOfPaymentProblemsAsync(
+                    [new PaymentProblem(PaymentProblemKind.VoidFailed, payment.JobContractId, payment.Id,
+                        $"The hold of attempt {payment.AuthorizationAttempt} was not released ({result.FailureCode}), so the "
+                        + "customer cannot pay again. Release it with the payment provider.")],
+                    cancellationToken);
+                return DomainErrors.EscrowPayment.PreviousHoldNotReleased;
+
+            default:
+                return DomainErrors.EscrowPayment.GatewayUnavailable;
         }
     }
 }

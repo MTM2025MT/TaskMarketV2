@@ -61,51 +61,6 @@ public sealed partial class PaymentFlowTests
         (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.Funded);
     }
 
-    [Fact]
-    public async Task Capture_retries_stop_after_PaymentMaxRetries_then_Admins_are_alerted_and_P10_cancels_the_hire()
-    {
-        var hire = await HireByDirectOfferAsync();
-        UseGateway(capture: FakePaymentOutcome.Unavailable);
-        (await AuthorizeAsync(hire)).EnsureSuccessStatusCode();
-        await factory.DrainOutboxAsync(); // first capture call
-
-        for (var retry = 1; retry <= MaxRetries; retry++)
-        {
-            factory.Clock.Advance(PastRetryDelay);
-            await factory.RunDueJobsAsync();
-        }
-
-        var payment = await PaymentAsync(hire);
-        payment.Status.ShouldBe(EscrowPaymentStatus.FundingFailed);
-        payment.NeedsAdmin.ShouldBeTrue();
-        payment.LastFailureCode.ShouldBe(EscrowPayment.CaptureOutcomeUnknownCode);
-        var captureKeys = GatewayCalls(payment).Where(c => c.Operation == FakePaymentGateway.CaptureOperation)
-            .Select(c => c.IdempotencyKey).ToList();
-        captureKeys.Count.ShouldBe(MaxRetries + 1);
-        captureKeys.Distinct().ShouldBe([$"{payment.Id}:capture-1"]);
-        factory.Jobs.Scheduled.ShouldNotContain(j => j.Command.Equals(new CaptureEscrowFunds(payment.Id, hire.ContractId, 1)));
-
-        await factory.DrainOutboxAsync();
-        AdminAlertsAbout(hire.ContractId).ShouldHaveSingleItem().TextBody.ShouldContain(nameof(PaymentProblemKind.CaptureOutcomeUnknown));
-        factory.Emails.SentTo(await EmailOfAsync(hire.CustomerId))
-            .ShouldContain(m => m.Subject == "TaskMarket: We could not confirm your payment");
-
-        // A new attempt would use a new key and could charge twice: refused until an Admin has checked.
-        UseGateway();
-        await ShouldBeProblemAsync(await AuthorizeAsync(hire), HttpStatusCode.Conflict, "EscrowPayment.PaymentUnderReview");
-
-        factory.Clock.Advance(PastPaymentWindow);
-        await factory.RunDueJobsAsync(); // P10
-        await factory.DrainOutboxAsync();
-
-        (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.HireCancelled);
-        (await TaskAsync(hire)).Status.ShouldBe(TaskItemStatus.Draft);
-        var after = await PaymentAsync(hire);
-        after.Status.ShouldBe(EscrowPaymentStatus.FundingFailed); // not voided: the capture may have taken the money
-        GatewayCalls(after).ShouldNotContain(c => c.Operation == FakePaymentGateway.VoidOperation);
-        Charges(after).ShouldBeEmpty();
-    }
-
     // ---- D-079 and D-089: MarkContractFunded copies the escrow state, after checking it
 
     [Fact]

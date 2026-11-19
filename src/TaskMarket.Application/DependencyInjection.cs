@@ -27,6 +27,11 @@ public static class DependencyInjection
             .Validate(o => o.IsValid(), "Payments:Reconciliation needs a Cron expression and a positive GracePeriod.")
             .ValidateOnStart();
 
+        services.AddOptions<PaymentConfirmationOptions>()
+            .Bind(configuration.GetSection(PaymentConfirmationOptions.SectionName))
+            .Validate(o => o.IsValid(), "Payments:Confirmation needs a Cron expression.")
+            .ValidateOnStart();
+
         services.AddOptions<AccountOptions>()
             .Bind(configuration.GetSection(AccountOptions.SectionName))
             .Validate(o => o.EmailConfirmationTokenLifetime > TimeSpan.Zero, "Account:EmailConfirmationTokenLifetime must be positive.")

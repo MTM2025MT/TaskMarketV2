@@ -280,7 +280,15 @@ public static class DomainErrors
 
         public static readonly Error PaymentUnderReview =
             Error.Conflict("EscrowPayment.PaymentUnderReview",
-                "We could not confirm your last payment, and our team is checking it. Please do not pay again.");
+                "Our team is checking your last payment with the payment provider. Please do not pay again.");
+
+        public static readonly Error PaymentBeingConfirmed =
+            Error.Conflict("EscrowPayment.PaymentBeingConfirmed",
+                "We are still confirming your last payment with the payment provider. Please do not pay again.");
+
+        public static readonly Error PreviousHoldNotReleased =
+            Error.Conflict("EscrowPayment.PreviousHoldNotReleased",
+                "The hold of your previous payment could not be released yet, so a new payment cannot start. Try again later.");
 
         public static readonly Error Closed =
             Error.Conflict("EscrowPayment.Closed", "This payment is closed because the hire was cancelled.");

@@ -16,8 +16,8 @@ namespace TaskMarket.Application.Finance.Commands;
 /// Carries the authorization attempt it belongs to and does nothing once the state has moved on (D-041).
 /// A new capture starts only while the hire is waiting for payment and the window is open, under the contract's
 /// payment lock (D-074). An unknown gateway outcome is repeated by sending this same command again after
-/// PaymentRetryDelay, so every retry uses the same idempotency key; after PaymentMaxRetries the capture is recorded as
-/// failed with an unknown outcome and an Admin is alerted (D-073).
+/// PaymentRetryDelay, so every retry uses the same idempotency key; after PaymentMaxRetries the capture waits for
+/// confirmation and ConfirmEscrowCapture asks the gateway for its result (D-073, D-086).
 /// </summary>
 public sealed record CaptureEscrowFunds(Guid EscrowPaymentId, Guid JobContractId, int AuthorizationAttempt)
     : ICommand<ErrorOr<Success>>;
@@ -106,8 +106,8 @@ public sealed class CaptureEscrowFundsHandler(
                 }
                 else if (decision == GatewayRetryDecision.GaveUp)
                 {
-                    logger.LogError(
-                        "Capture for escrow payment {EscrowPaymentId} gave no result after {MaxRetries} retries; an Admin must check it",
+                    logger.LogWarning(
+                        "Capture for escrow payment {EscrowPaymentId} gave no result after {MaxRetries} retries; waiting for confirmation",
                         payment.Id, options.Value.PaymentMaxRetries);
                 }
 

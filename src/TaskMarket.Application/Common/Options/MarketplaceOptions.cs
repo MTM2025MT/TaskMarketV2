@@ -21,6 +21,18 @@ public sealed class MarketplaceOptions
     /// </summary>
     public int PaymentMaxRetries { get; init; }
 
+    /// <summary>
+    /// Not in spec section 10 (D-086, owner request, default 6 hours): a payment waiting for confirmation must be confirmed
+    /// by ScheduledDate minus this, or the hire is cancelled.
+    /// </summary>
+    public TimeSpan PaymentConfirmationCutoff { get; init; }
+
+    /// <summary>
+    /// Not in spec section 10 (D-086, owner request, default 3 days): how long the gateway is asked about an unknown capture,
+    /// counted from when it started waiting for confirmation. After that the Admins are alerted.
+    /// </summary>
+    public TimeSpan PaymentConfirmationMaxDuration { get; init; }
+
     public TimeSpan NoShowGracePeriod { get; init; }
     public TimeSpan AutoApproveAfter { get; init; }
     public TimeSpan DisputeWindowAfterRejection { get; init; }
@@ -39,6 +51,8 @@ public sealed class MarketplaceOptions
         && PaymentWindow > TimeSpan.Zero
         && PaymentRetryDelay > TimeSpan.Zero
         && PaymentMaxRetries >= 0
+        && PaymentConfirmationCutoff >= TimeSpan.Zero
+        && PaymentConfirmationMaxDuration > TimeSpan.Zero
         && NoShowGracePeriod > TimeSpan.Zero
         && AutoApproveAfter > TimeSpan.Zero
         && DisputeWindowAfterRejection > TimeSpan.Zero

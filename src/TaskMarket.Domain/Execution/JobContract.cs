@@ -36,13 +36,17 @@ public sealed record ContractorHired(
     DateTime ScheduledDateUtc,
     DateTime PaymentDueAtUtc) : DomainEvent;
 
-/// <summary>2.3 CancelHire (triggers P9).</summary>
+/// <summary>
+/// 2.3 CancelHire (triggers P9). <paramref name="PaymentUnconfirmed"/> is true when the hire was cancelled at the
+/// confirmation deadline because the payment could not be confirmed (D-086), not because nobody paid.
+/// </summary>
 public sealed record HireCancelled(
     Guid JobContractId,
     Guid TaskId,
     Guid CustomerAccountId,
     Guid ContractorProfileId,
-    Guid ContractorAccountId) : DomainEvent;
+    Guid ContractorAccountId,
+    bool PaymentUnconfirmed = false) : DomainEvent;
 
 /// <summary>MarkContractFunded (D-079): the contract's own copy of "escrow funded", checked against the escrow.</summary>
 public sealed record ContractMarkedFunded(
@@ -141,13 +145,40 @@ public sealed class JobContract : AggregateRoot<Guid>
             return Result.Success;
         }
 
+        Cancel(paymentUnconfirmed: false, nowUtc);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// D-086: the latest moment a payment waiting for confirmation may still be confirmed: ScheduledDate minus
+    /// PaymentConfirmationCutoff.
+    /// </summary>
+    public DateTime ConfirmationDeadline(TimeSpan paymentConfirmationCutoff) => ScheduledDateUtc - paymentConfirmationCutoff;
+
+    /// <summary>
+    /// 2.3 System CancelHire -> HireCancelled (PaymentUnconfirmed) when the escrow is still waiting for confirmation at
+    /// the confirmation deadline (D-086). This can come before the end of the payment window when the job is soon.
+    /// Does nothing before the deadline or once the state has moved on.
+    /// </summary>
+    public ErrorOr<Success> CancelHireForUnconfirmedPayment(DateTime confirmationDeadlineUtc, DateTime nowUtc)
+    {
+        if (Status == JobContractStatus.AwaitingPayment && nowUtc >= confirmationDeadlineUtc)
+        {
+            Cancel(paymentUnconfirmed: true, nowUtc);
+        }
+
+        return Result.Success;
+    }
+
+    private void Cancel(bool paymentUnconfirmed, DateTime nowUtc)
+    {
         Status = JobContractStatus.HireCancelled;
         HireCancelledAtUtc = nowUtc;
-        AddDomainEvent(new HireCancelled(Id, TaskId, CustomerAccountId, ContractorProfileId, ContractorAccountId)
+        AddDomainEvent(new HireCancelled(
+            Id, TaskId, CustomerAccountId, ContractorProfileId, ContractorAccountId, paymentUnconfirmed)
         {
             OccurredOnUtc = nowUtc,
         });
-        return Result.Success;
     }
 
     /// <summary>

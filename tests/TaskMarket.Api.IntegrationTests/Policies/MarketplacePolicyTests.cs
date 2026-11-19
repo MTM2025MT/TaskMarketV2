@@ -235,6 +235,42 @@ public class MarketplacePolicyTests
         sender.Sent.ShouldHaveSingleItem().ShouldBe(new VoidAuthorization(contractId));
     }
 
+    // D-086: a capture confirmed as failed after the hire was cancelled must release the hold too.
+    [Fact]
+    public async Task EscrowFundingFailed_sends_VoidAuthorization_for_that_contract()
+    {
+        var sender = new RecordingSender();
+        var contractId = Guid.NewGuid();
+
+        await new VoidAuthorizationPolicy(sender).Handle(
+            new EscrowFundingFailed(Guid.NewGuid(), contractId, CustomerId, 1, "declined"), CancellationToken.None);
+
+        sender.Sent.ShouldHaveSingleItem().ShouldBe(new VoidAuthorization(contractId));
+    }
+
+    // D-086: the hire is checked again when a payment waits for confirmation or definitely fails.
+    [Fact]
+    public async Task EscrowAwaitingConfirmation_and_EscrowFundingFailed_send_CancelHire_for_that_contract()
+    {
+        var sender = new RecordingSender();
+        var contractId = Guid.NewGuid();
+        var policy = new RecheckHireAfterPaymentChangePolicy(sender);
+
+        await policy.Handle(new EscrowAwaitingConfirmation(Guid.NewGuid(), contractId, CustomerId, 1), CancellationToken.None);
+        await policy.Handle(new EscrowFundingFailed(Guid.NewGuid(), contractId, CustomerId, 1, "declined"), CancellationToken.None);
+
+        sender.Sent.ShouldBe([new CancelHire(contractId), new CancelHire(contractId)]);
+    }
+
+    [Fact]
+    public async Task RecheckHireAfterPaymentChangePolicy_throws_when_the_command_fails_so_the_outbox_retries()
+    {
+        var sender = new RecordingSender { Response = DomainErrors.JobContract.NotFound };
+
+        await Should.ThrowAsync<PolicyCommandFailedException>(() => new RecheckHireAfterPaymentChangePolicy(sender).Handle(
+            new EscrowAwaitingConfirmation(Guid.NewGuid(), Guid.NewGuid(), CustomerId, 1), CancellationToken.None));
+    }
+
     [Fact]
     public async Task VoidAuthorizationPolicy_throws_when_the_command_fails_so_the_outbox_retries()
     {
