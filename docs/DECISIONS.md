@@ -375,3 +375,15 @@ Reason: PR #5 was merged on the owner's instruction after CI passed on its last 
 individual commits cited in PROGRESS.md; `--match-head-commit` merges only what CI tested. Dependency PRs stay squash
 merged (D-032).
 
+## Phase 3 – split
+
+**D-069 · 2026-11-19 · Phase 3 is built as Phase 3a and Phase 3b**
+Reason: owner instruction. Together they cover every row and policy of spec §13 Phase 3, in the same order.
+- **Phase 3a:** `IPaymentGateway` + `FakePaymentGateway` (configurable success/failure, no real provider), rows 2.1 to
+  2.3, policies P10 and P11.
+- **Phase 3b:** rows 2.13 to 2.17 and 2.24 to 2.27, policies P16, P19, P20, the optional review `Comment`, `RatingAvg`
+  and `ReviewCount`.
+
+Phase 3b starts only after the owner approves Phase 3a (CLAUDE.md, spec §0). The §13 "Done when" sentence for Phase 3
+is reached at the end of Phase 3b.
+

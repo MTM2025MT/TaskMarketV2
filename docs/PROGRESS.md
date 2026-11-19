@@ -12,7 +12,8 @@ _Last updated: 2026-11-18_
 | CI – GitHub Actions, gitleaks, Dependabot | **Done** | `74f5e8b`, `3d41b2a` |
 | Dependency updates (Dependabot PRs #1, #4, #3) | **Done** | `afec6ca`, `2345f52`, `2a831a5` |
 | Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9, owner additions D-051…D-067) | **Done** | PR #5, merge commit `7bca83a` (`3b129ee`, `97e743c`, `3be2fc2`, `1b47b36`, `d431234`, `1d26be6`) |
-| Phase 3 – Payment and work happy path | Not started | |
+| Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | In progress on `phase-3a` | |
+| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069) | Not started | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
