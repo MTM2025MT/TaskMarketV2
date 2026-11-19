@@ -114,6 +114,7 @@ Reason: matches the §11 read model name; the planned `?status=` filter was drop
 **D-025 · 2026-11-17 · `IPaymentGateway` deferred to Phase 3**
 Reason: added together with `FakePaymentGateway`, rather than an empty interface now. (The Phase 1 plan said
 "interface only"; spec §4 lists it under Application/Common, which Phase 3 will satisfy.)
+Status: **done in Phase 3a**, see D-082 and D-084.
 
 **D-026 · 2026-11-17 · Bogus seeding deferred to Phase 2**
 Reason: categories and tasks do not exist yet; only roles and the Admin user are seeded now.
@@ -222,10 +223,12 @@ source. `DbUpdateConcurrencyException` and unique-index violations are mapped to
 Reason: payment, work, cancel and dispute rows belong to Phases 3 and 4. Every contract counts as active for
 ReturnTaskToDraft until cancellation exists.
 **✅ Approved by owner, 2026-11-17.**
+Status: since Phase 3a a contract with status `HireCancelled` is no longer active (D-075).
 
 **D-045 · 2026-11-17 · P9's `HireCancelled` trigger deferred to Phase 3**
 Reason: HireCancelled (row 2.3) does not exist yet.
 **✅ Approved by owner, 2026-11-17.**
+Status: **done in Phase 3a**, see D-075.
 
 **D-046 · 2026-11-17 · Notifications via `INotificationService` (email)**
 Reason: §12 names `INotificationService`. Implemented over `IEmailSender`. Notification handlers (not policies: they
@@ -386,4 +389,107 @@ Reason: owner instruction. Together they cover every row and policy of spec §13
 
 Phase 3b starts only after the owner approves Phase 3a (CLAUDE.md, spec §0). The §13 "Done when" sentence for Phase 3
 is reached at the end of Phase 3b.
+
+## Phase 3a – payment and escrow funding
+
+The owner was away during this phase and asked for the safest option that matches the spec, marked for review. Entries
+marked **needs owner review** are those choices; the owner has not approved them yet.
+
+**D-070 · 2026-11-19 · EscrowPayment is created by the first AuthorizePaymentMethod and has two in-progress states**
+Reason: §7 has no creation event. The row (one per contract, unique index) is saved before the gateway is called, so the
+idempotency key exists first and a crash cannot lose a call. `Authorizing` and `Capturing` mean "gateway call started,
+result not recorded yet". Entering them raises no event; the §7 events are raised when the result arrives.
+**⚠ Spec conflict:** §5 says every state change raises the §7 events; these two internal changes raise none (like D-035).
+**needs owner review**
+
+**D-071 · 2026-11-19 · Idempotency keys carry the attempt: `{EscrowPaymentId}:authorize-{n}`, `{EscrowPaymentId}:capture-{n}`**
+Reason: §5 fixes the form `{EscrowPaymentId}:{operation}`, and rows 2.1 and 2.2 allow retries. With one fixed key a real
+provider would replay the first decline forever. `n` grows only after a definite decline. A call with an unknown outcome
+keeps its key, so it cannot charge twice. One capture belongs to one authorization attempt.
+**⚠ Spec conflict (possible):** the operation part includes the attempt number.
+**needs owner review**
+
+**D-072 · 2026-11-19 · After EscrowFundingFailed the customer retries by authorizing again**
+Reason: row 2.2 says "retry within the payment window" but names no trigger, and no policy listens to EscrowFundingFailed.
+A declined capture usually needs another payment method, so AuthorizePaymentMethod is allowed again and P11 then captures
+for the new attempt. The customer is emailed. There is no automatic retry of a definite decline, which avoids inventing a
+retry schedule.
+**needs owner review**
+
+**D-073 · 2026-11-19 · Unknown gateway outcomes are repeated; new setting `Marketplace:PaymentRetryDelay` (1 minute)**
+Reason: after a timeout the money may or may not have moved. An unknown authorization returns 503 and the customer's retry
+uses the same key. An unknown capture is repeated by a scheduled job every `PaymentRetryDelay` with the same key, without
+a limit, until the provider answers. While a capture is unresolved, CancelHire waits and checks again after the same delay,
+even past the payment window, so a customer is never charged for a hire that was cancelled. If the capture then succeeds
+the contract stays funded.
+**⚠ Spec conflict:** the setting is not in §10.
+**needs owner review** (the delay, and whether retries need a limit plus an Admin alert).
+
+**D-074 · 2026-11-19 · CaptureEscrowFunds and CancelHire of one contract run one at a time**
+Reason: each checks the other's state (different aggregates, so `rowversion` cannot protect the pair). Starting a capture
+and deciding CancelHire both run in a transaction holding a SQL Server application lock named after the contract
+(`sp_getapplock`, 10 s timeout). The gateway is called after the lock is released, so no transaction stays open during a
+provider call.
+
+**D-075 · 2026-11-19 · P9 on HireCancelled; the cancelled contractor loses the private task details**
+Reason: closes D-045. ReturnTaskToDraft now also carries the job contract id, and the task returns only for that contract.
+The task keeps the agreed date and can be offered or published again, creating a new contract. A cancelled contract no
+longer counts as active or as "the hired contractor", so its contractor stops seeing the address and phone (D-053, D-055).
+
+**D-076 · 2026-11-19 · The payment deadline is stored on the contract and carried by ContractorHired**
+Reason: `PaymentDueAtUtc` = hire time + `PaymentWindow`, fixed at hire, so P10 and the payment checks always agree even if
+the setting changes later. Migration `Phase3aPayments` gives existing contracts hire time + 24 h. Contracts hired before
+this migration have no P10 timer (their ContractorHired was already processed), so they are never auto-cancelled;
+recreate the local database as planned for Phase 2.
+**needs owner review** only if any environment holds contracts that must be kept.
+
+**D-077 · 2026-11-19 · API results of AuthorizePaymentMethod: 200, 409 when declined, 503 when unknown**
+Reason: `POST /api/job-contracts/{id}/authorize-payment`. A decline is saved first and then returned as 409
+`EscrowPayment.AuthorizationDeclined` (same approach as D-009), so a client can never read it as paid. 200 means authorized;
+funding continues in the background and is read from the contract. ErrorOr `Failure` now maps to 503.
+**⚠ Spec conflict:** §14 does not list 503.
+**needs owner review**
+
+**D-078 · 2026-11-19 · The payment method is an opaque token and is not stored**
+Reason: §7 does not define the input. The API takes `paymentMethodToken` (max 200 characters) from the provider's client
+side and passes it to the gateway only. Card details never reach this API. The token is not saved, logged or put in events.
+**needs owner review** (the final shape depends on the real provider, spec Phase 5).
+
+**D-079 · 2026-11-19 · The contract stays `AwaitingPayment` after funding**
+Reason: §7 has no event that changes JobContract on funding, and §4 forbids Finance changing it. "Funded" is read from the
+EscrowPayment; CancelHire reads it, and StartWork (Phase 3b) will too. The read model shows both states.
+**needs owner review**
+
+**D-080 · 2026-11-19 · Contract read model; the contractor sees only whether escrow is funded**
+Reason: §11 "Contract status, scheduled date, escrow state". `GET /api/job-contracts/{id}` and `/mine` for the contract's
+two parties. The customer sees status, attempt and failure code. The contractor sees `Funded` or `Pending`, because a
+declined payment is the customer's private information. Gateway references are never returned.
+**needs owner review**
+
+**D-081 · 2026-11-19 · Payment notifications**
+Reason: §12 asks for notifications on payment. Email on EscrowFunded (both sides), EscrowFundingFailed (customer, because the
+capture runs in the background) and HireCancelled (both sides). A declined authorization needs no email: the customer gets
+the 409 at once. Delivery is at-least-once (D-046).
+
+**D-082 · 2026-11-19 · FakePaymentGateway: settings, and refused in Production**
+Reason: §3 asks for configurable success/failure. `Payments:Fake:AuthorizeOutcome` and `CaptureOutcome` are `Succeed`,
+`Decline` or `Unavailable` and apply without a restart. The fake moves no money, so an API running in the Production
+environment stops at startup unless `Payments:Fake:AllowInProduction` is true.
+**needs owner review**
+
+**D-083 · 2026-11-19 · An authorization is not released when the hire is cancelled**
+Reason: §12 lists no void or release operation, and row 2.3 only changes the JobContract. After CancelHire no capture can
+start, so no money moves, but with a real provider the hold would stay until it expires there. The fake has no holds.
+**needs owner review** (add a void operation with the real gateway, Phase 5).
+
+**D-084 · 2026-11-19 · `IPaymentGateway` has only the operations in use**
+Reason: same reasoning as D-025. Phase 3a adds Authorize and Capture; payout comes with Phase 3b and refund and split with
+Phase 4, next to the rows that call them.
+
+**D-085 · 2026-11-19 · Timer jobs are scheduled on the next whole second**
+Reason: bug found by running the real app with Hangfire. Hangfire drops the fraction of a schedule time, so a job could run
+up to a second before its deadline; the command then saw "not due yet" and did nothing, and no later run followed. In a test
+with 25 unpaid hires, CancelHire jobs succeeded and no hire was cancelled; after the fix all 25 were cancelled. P4 and P6
+from Phase 2 had the same weakness. `HangfireJobScheduler` now rounds every run time up to the next whole second, so timers
+can run up to a second late, never early.
 

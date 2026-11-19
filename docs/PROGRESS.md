@@ -2,7 +2,7 @@
 
 Source of truth: [TaskMarket-BUILD-SPEC.md](TaskMarket-BUILD-SPEC.md). Decisions not in the spec: [DECISIONS.md](DECISIONS.md).
 
-_Last updated: 2026-11-18_
+_Last updated: 2026-11-19_
 
 ## Status
 
@@ -12,12 +12,12 @@ _Last updated: 2026-11-18_
 | CI – GitHub Actions, gitleaks, Dependabot | **Done** | `74f5e8b`, `3d41b2a` |
 | Dependency updates (Dependabot PRs #1, #4, #3) | **Done** | `afec6ca`, `2345f52`, `2a831a5` |
 | Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9, owner additions D-051…D-067) | **Done** | PR #5, merge commit `7bca83a` (`3b129ee`, `97e743c`, `3be2fc2`, `1b47b36`, `d431234`, `1d26be6`) |
-| Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | In progress on `phase-3a` | |
+| Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | **Built, waiting for owner review.** PR #7 is open and not merged | `840b58c`, `5147a0d`, `9528173`, `cb526c2`, `8079338` |
 | Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069) | Not started | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests: 130 domain + 73 integration, all green locally and in CI.
+Tests on `main`: 130 domain + 73 integration. On `phase-3a`: 157 domain + 116 integration, all green locally.
 
 ## What was built
 
@@ -66,6 +66,18 @@ Tests: 130 domain + 73 integration, all green locally and in CI.
 - `ContractorSkills` table with an index; matching is a normal indexed query (D-063).
 - Chat commands load at most one message; ChatChannel no longer has a rowversion (D-064).
 
+**Phase 3a** (decisions D-069 … D-085, migration `Phase3aPayments`, on branch `phase-3a`)
+- Domain: `EscrowPayment` (Authorizing → Authorized → Capturing → Funded, with AuthorizationFailed and FundingFailed);
+  `JobContract` gains `PaymentDueAtUtc` and `HireCancelled`; `TaskItem` can return to draft for a cancelled contract.
+- Application: `IPaymentGateway`; `AuthorizePaymentMethod` (row 2.1); System commands `CaptureEscrowFunds` (2.2) and
+  `CancelHire` (2.3); policies P10 `CancelHirePolicy` (timer), P11 `CaptureEscrowFundsPolicy`, P9 on `HireCancelled`;
+  contract read model; email on funded, funding failed and hire cancelled.
+- Infrastructure: configurable `FakePaymentGateway`, `EscrowPayments` table, per-contract payment lock, read service.
+  Timer jobs now run on the next whole second, never before their deadline (D-085; also fixes P4 and P6).
+- API: routes below; `Failure` errors map to 503.
+- Done for Phase 3a: a hire can be paid into escrow with the fake gateway, and an unpaid hire is cancelled after
+  `PaymentWindow` with its task back in draft. Checked by end-to-end tests and once in the real app with Hangfire.
+
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
   `dotnet format --verify-no-changes` → domain tests → integration tests against a SQL Server 2022 service
@@ -76,7 +88,7 @@ Tests: 130 domain + 73 integration, all green locally and in CI.
 ## Routes
 
 System commands (SendVerificationToken, ActivateContractor, ExpireDirectOffer, MatchContractors, RejectOtherBids,
-CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel) are never exposed. List endpoints take
+CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel, CaptureEscrowFunds, CancelHire) are never exposed. List endpoints take
 `?page=&pageSize=` (max 100).
 
 | Method | Route | Auth | Spec row |
@@ -120,6 +132,9 @@ CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel) are never expo
 | GET | `/api/chats/{id}/messages` | participant | read model "Chat messages" |
 | POST | `/api/chats/{id}/messages` | participant | 1.24 SendMessage |
 | POST | `/api/chats/{id}/messages/{messageId}/read` | recipient | 1.25 MarkMessageAsRead |
+| POST | `/api/job-contracts/{id}/authorize-payment` | Customer (of the contract) | 2.1 AuthorizePaymentMethod; body `paymentMethodToken`; 200, 409 if declined, 503 if the provider gave no result |
+| GET | `/api/job-contracts/{id}` | customer or contractor of the contract | read model "Contract status, scheduled date, escrow state" |
+| GET | `/api/job-contracts/mine` | any logged-in user | read: my contracts, as customer or contractor |
 
 Development only: `/swagger`, `/openapi/v1.json`, `/hangfire`.
 
@@ -160,6 +175,11 @@ dotnet run --project src/TaskMarket.Api --launch-profile http
   names, phone, city, skills or documents. The migrations still apply cleanly to an existing database.
 - Task, offer, bid and counter requests take the new optional fields: `street`, `building`, `addressDetails`,
   `budget` on drafts; `note` on offers, bids and counters.
+- Payments use `FakePaymentGateway`; no real money moves. Any non-empty `paymentMethodToken` works. To simulate problems,
+  set `Payments:Fake:AuthorizeOutcome` or `Payments:Fake:CaptureOutcome` to `Succeed`, `Decline` or `Unavailable` in
+  `appsettings.Development.json` (no restart needed). The API refuses to start in Production with the fake unless
+  `Payments:Fake:AllowInProduction` is true (D-082).
+- After authorizing, the capture runs through the outbox (up to about 10 seconds); read `GET /api/job-contracts/{id}`.
 
 Tests:
 
@@ -183,8 +203,10 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-Phase 3, after the owner's go-ahead (spec §13): rows 2.1–2.3, 2.13–2.17, 2.24–2.27 and policies P10, P11, P16, P19, P20; `IPaymentGateway`
-+ `FakePaymentGateway`; add `HireCancelled` to P9 (D-045); ratings and past jobs in the contractor read models (D-048).
+1. Owner reviews PR #7 and the Phase 3a decisions marked **needs owner review** in DECISIONS.md: D-070, D-071, D-072, D-073,
+   D-076, D-077, D-078, D-079, D-080, D-082, D-083.
+2. After approval and merge, Phase 3b (D-069): rows 2.13–2.17 and 2.24–2.27, policies P16, P19, P20, the review `Comment`,
+   `RatingAvg` and `ReviewCount`, and past jobs in the contractor read models (D-048).
 
 ## Open items
 
@@ -195,10 +217,13 @@ Phase 3, after the owner's go-ahead (spec §13): rows 2.1–2.3, 2.13–2.17, 2.
 - Test projects are on xunit v2 with `xunit.runner.visualstudio` 4.x (which targets xunit v3). Works today
   (all tests discovered); consider migrating to xunit v3.
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
-- `IPaymentGateway` / `FakePaymentGateway` not created yet (Phase 3).
+- Phase 3a: an unknown capture outcome is retried every `PaymentRetryDelay` with no limit and no Admin alert (D-073).
+- Phase 3a: an authorization is not released when a hire is cancelled; a real gateway needs a void operation (D-083).
+- Phase 3a: contracts hired before migration `Phase3aPayments` have no P10 timer (D-076); recreate the local database.
+- Phase 3a: P12 (no-show timer on `EscrowFunded`) belongs to Phase 4, so `EscrowFunded` triggers only emails for now.
 - **Phase 4:** inactive account state for `account_valid = false` (spec §2), together with suspension (D-065).
 - Phase 2: verification documents are URLs only; no upload/storage (like task photos).
-- **Phase 3 (do not build before Phase 3):** optional `Comment` on reviews (rows 2.26, 2.27); `RatingAvg` and
+- **Phase 3b (do not build before Phase 3b):** optional `Comment` on reviews (rows 2.26, 2.27); `RatingAvg` and
   `ReviewCount` on the contractor (ContractorProfile or a read model) and in the contractor read models (D-048).
 - Phase 2: P4/P6 timers are not cancelled when the state moves on (they no-op when they fire); Hangfire keeps one
   scheduled job per offer / bidding round.
