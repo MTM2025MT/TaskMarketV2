@@ -1,6 +1,8 @@
 using ErrorOr;
 using Mediator;
+using Microsoft.Extensions.Options;
 using TaskMarket.Application.Common.Abstractions;
+using TaskMarket.Application.Common.Options;
 using TaskMarket.Application.Execution.Abstractions;
 using TaskMarket.Application.Marketplace.Abstractions;
 using TaskMarket.Domain.Common;
@@ -26,7 +28,8 @@ public sealed class HireContractorHandler(
     IJobContractRepository contracts,
     ITaskRepository tasks,
     IUnitOfWork unitOfWork,
-    IClock clock) : ICommandHandler<HireContractor, ErrorOr<Success>>
+    IClock clock,
+    IOptions<MarketplaceOptions> options) : ICommandHandler<HireContractor, ErrorOr<Success>>
 {
     public async ValueTask<ErrorOr<Success>> Handle(HireContractor command, CancellationToken cancellationToken)
     {
@@ -43,7 +46,7 @@ public sealed class HireContractorHandler(
 
         var hired = JobContract.Hire(command.TaskId, command.CustomerAccountId, command.ContractorProfileId,
             command.ContractorAccountId, command.Price, command.ScheduledDateUtc, command.Source, command.SourceId,
-            clock.UtcNow);
+            options.Value.PaymentWindow, clock.UtcNow);
         if (hired.IsError)
         {
             return hired.Errors;

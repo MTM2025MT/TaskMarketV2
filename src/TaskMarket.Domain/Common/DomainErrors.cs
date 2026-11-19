@@ -232,5 +232,41 @@ public static class DomainErrors
     {
         public static readonly Error PriceMustBePositive =
             Error.Validation("JobContract.PriceMustBePositive", "Price must be greater than 0.");
+
+        public static readonly Error NotFound =
+            Error.NotFound("JobContract.NotFound", "The job contract was not found.");
+
+        public static readonly Error NotCustomer =
+            Error.Forbidden("JobContract.NotCustomer", "Only the customer of this contract can do this.");
+
+        public static readonly Error NotParticipant =
+            Error.Forbidden("JobContract.NotParticipant", "Only the customer or the contractor of this contract can see it.");
+
+        public static readonly Error NotAwaitingPayment =
+            Error.Conflict("JobContract.NotAwaitingPayment", "This contract is not waiting for payment.");
+
+        public static readonly Error PaymentWindowClosed =
+            Error.Conflict("JobContract.PaymentWindowClosed", "The payment window for this contract has ended.");
+    }
+
+    public static class EscrowPayment
+    {
+        public static readonly Error NotFound =
+            Error.NotFound("EscrowPayment.NotFound", "The escrow payment was not found.");
+
+        public static readonly Error AmountMustBePositive =
+            Error.Validation("EscrowPayment.AmountMustBePositive", "The amount must be greater than 0.");
+
+        public static readonly Error AlreadyAuthorized =
+            Error.Conflict("EscrowPayment.AlreadyAuthorized", "The payment method for this contract is already authorized.");
+
+        public static readonly Error NotAuthorized =
+            Error.Conflict("EscrowPayment.NotAuthorized", "Funds can only be captured after the payment method is authorized.");
+
+        public static readonly Error AuthorizationDeclined =
+            Error.Conflict("EscrowPayment.AuthorizationDeclined", "The payment method was declined. Try again within the payment window.");
+
+        public static readonly Error GatewayUnavailable =
+            Error.Failure("EscrowPayment.GatewayUnavailable", "The payment provider did not give a result. Try again.");
     }
 }

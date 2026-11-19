@@ -5,8 +5,11 @@ namespace TaskMarket.Domain.Execution;
 
 public enum JobContractStatus
 {
-    /// <summary>Created by HireContractor; the customer is asked to pay (Phase 3).</summary>
+    /// <summary>Created by HireContractor; the customer is asked to pay. Stays here once funded until work starts (D-079).</summary>
     AwaitingPayment = 1,
+
+    /// <summary>2.3 CancelHire: escrow was not funded within the payment window. Terminal.</summary>
+    HireCancelled = 2,
 }
 
 /// <summary>Where the agreement came from.</summary>
@@ -16,7 +19,7 @@ public enum HireSource
     Bid = 2,
 }
 
-/// <summary>1.21 HireContractor (triggers P10 in Phase 3).</summary>
+/// <summary>1.21 HireContractor (triggers P10). <paramref name="PaymentDueAtUtc"/> is the end of the payment window (D-076).</summary>
 public sealed record ContractorHired(
     Guid JobContractId,
     Guid TaskId,
@@ -24,10 +27,19 @@ public sealed record ContractorHired(
     Guid ContractorProfileId,
     Guid ContractorAccountId,
     decimal Price,
-    DateTime ScheduledDateUtc) : DomainEvent;
+    DateTime ScheduledDateUtc,
+    DateTime PaymentDueAtUtc) : DomainEvent;
+
+/// <summary>2.3 CancelHire (triggers P9).</summary>
+public sealed record HireCancelled(
+    Guid JobContractId,
+    Guid TaskId,
+    Guid CustomerAccountId,
+    Guid ContractorProfileId,
+    Guid ContractorAccountId) : DomainEvent;
 
 /// <summary>
-/// Contract after hire (spec section 6). Phase 2 only creates it (D-044); payment, work, cancel and dispute come later.
+/// Contract after hire (spec section 6). Phase 3a adds the payment window and CancelHire; work, cancel and dispute come later.
 /// </summary>
 public sealed class JobContract : AggregateRoot<Guid>
 {
@@ -45,8 +57,13 @@ public sealed class JobContract : AggregateRoot<Guid>
     public JobContractStatus Status { get; private set; }
     public DateTime HiredAtUtc { get; private set; }
 
-    /// <summary>Active until it is cancelled or finished (later phases).</summary>
-    public bool IsActive => true;
+    /// <summary>Hire time + PaymentWindow, fixed at hire so a later configuration change does not move it (D-076).</summary>
+    public DateTime PaymentDueAtUtc { get; private set; }
+
+    public DateTime? HireCancelledAtUtc { get; private set; }
+
+    /// <summary>Active until it is cancelled or finished (finishing comes in later phases).</summary>
+    public bool IsActive => Status != JobContractStatus.HireCancelled;
 
     private JobContract() { } // EF Core
 
@@ -60,6 +77,7 @@ public sealed class JobContract : AggregateRoot<Guid>
         DateTime scheduledDateUtc,
         HireSource source,
         Guid sourceId,
+        TimeSpan paymentWindow,
         DateTime nowUtc)
     {
         if (price <= 0)
@@ -80,11 +98,38 @@ public sealed class JobContract : AggregateRoot<Guid>
             SourceId = sourceId,
             Status = JobContractStatus.AwaitingPayment,
             HiredAtUtc = nowUtc,
+            PaymentDueAtUtc = nowUtc + paymentWindow,
         };
         contract.MarkCreated(nowUtc);
         contract.AddDomainEvent(new ContractorHired(contract.Id, taskId, customerAccountId, contractorProfileId,
-            contractorAccountId, price, scheduledDateUtc)
+            contractorAccountId, price, scheduledDateUtc, contract.PaymentDueAtUtc)
         { OccurredOnUtc = nowUtc });
         return contract;
+    }
+
+    /// <summary>Guard for 2.1 and 2.2: the contract still waits for payment and the payment window is open.</summary>
+    public ErrorOr<Success> EnsureAwaitingPayment(DateTime nowUtc) =>
+        Status != JobContractStatus.AwaitingPayment ? DomainErrors.JobContract.NotAwaitingPayment
+        : nowUtc >= PaymentDueAtUtc ? DomainErrors.JobContract.PaymentWindowClosed
+        : Result.Success;
+
+    /// <summary>
+    /// 2.3 System CancelHire -> HireCancelled (sent by the P10 timer). Does nothing if the state has moved on:
+    /// the escrow is funded, the hire is already cancelled, or the payment window has not ended.
+    /// </summary>
+    public ErrorOr<Success> CancelHire(bool escrowFunded, DateTime nowUtc)
+    {
+        if (Status != JobContractStatus.AwaitingPayment || escrowFunded || nowUtc < PaymentDueAtUtc)
+        {
+            return Result.Success;
+        }
+
+        Status = JobContractStatus.HireCancelled;
+        HireCancelledAtUtc = nowUtc;
+        AddDomainEvent(new HireCancelled(Id, TaskId, CustomerAccountId, ContractorProfileId, ContractorAccountId)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+        return Result.Success;
     }
 }

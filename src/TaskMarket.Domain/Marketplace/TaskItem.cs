@@ -244,16 +244,20 @@ public sealed class TaskItem : AggregateRoot<Guid>
     /// <summary>
     /// 1.22 System ReturnTaskToDraft -> TaskReturnedToDraft. Only when no active JobContract exists.
     /// Returns only for the cause it was sent for (D-041): the open direct offer <paramref name="directOfferId"/>,
-    /// or the closed bidding round <paramref name="biddingRound"/>. Otherwise the state moved on and nothing happens.
+    /// the closed bidding round <paramref name="biddingRound"/>, or the cancelled hire <paramref name="jobContractId"/>.
+    /// Otherwise the state moved on and nothing happens.
     /// </summary>
-    public ErrorOr<Success> ReturnToDraft(Guid? directOfferId, int? biddingRound, bool hasActiveContract, DateTime nowUtc)
+    public ErrorOr<Success> ReturnToDraft(
+        Guid? directOfferId, int? biddingRound, bool hasActiveContract, DateTime nowUtc, Guid? jobContractId = null)
     {
         var matchesOffer = directOfferId is not null
             && Status == TaskItemStatus.OfferPending && CurrentDirectOfferId == directOfferId;
         var matchesBidding = biddingRound is not null
             && Status == TaskItemStatus.BiddingClosed && BiddingRound == biddingRound;
+        var matchesHire = jobContractId is not null
+            && Status == TaskItemStatus.Assigned && JobContractId == jobContractId;
 
-        if (!matchesOffer && !matchesBidding)
+        if (!matchesOffer && !matchesBidding && !matchesHire)
         {
             return Result.Success;
         }
@@ -266,6 +270,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
         Status = TaskItemStatus.Draft;
         CurrentDirectOfferId = null;
         BiddingEndsAtUtc = null;
+        JobContractId = null;
         AddDomainEvent(new TaskReturnedToDraft(Id) { OccurredOnUtc = nowUtc });
         return Result.Success;
     }
