@@ -22,9 +22,10 @@ public sealed record CloseBidding(Guid TaskId, int BiddingRound) : ICommand<Erro
 
 /// <summary>
 /// 1.22 System ReturnTaskToDraft -> TaskReturnedToDraft (sent by P9). Carries its cause: the direct offer that ended,
-/// or the bidding round that closed without a hire.
+/// the bidding round that closed without a hire, or the job contract whose hire was cancelled.
 /// </summary>
-public sealed record ReturnTaskToDraft(Guid TaskId, Guid? DirectOfferId, int? BiddingRound) : ICommand<ErrorOr<Success>>;
+public sealed record ReturnTaskToDraft(Guid TaskId, Guid? DirectOfferId, int? BiddingRound, Guid? JobContractId = null)
+    : ICommand<ErrorOr<Success>>;
 
 public sealed class MatchContractorsHandler(
     ITaskRepository tasks,
@@ -123,7 +124,8 @@ public sealed class ReturnTaskToDraftHandler(
         }
 
         var hasActiveContract = await contracts.HasActiveForTaskAsync(task.Id, cancellationToken);
-        var result = task.ReturnToDraft(command.DirectOfferId, command.BiddingRound, hasActiveContract, clock.UtcNow);
+        var result = task.ReturnToDraft(
+            command.DirectOfferId, command.BiddingRound, hasActiveContract, clock.UtcNow, command.JobContractId);
         if (result.IsError)
         {
             return result.Errors;

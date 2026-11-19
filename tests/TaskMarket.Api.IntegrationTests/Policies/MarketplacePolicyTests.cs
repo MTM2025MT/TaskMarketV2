@@ -1,19 +1,24 @@
 using Microsoft.Extensions.Options;
 using TaskMarket.Api.IntegrationTests.Infrastructure;
+using TaskMarket.Application.Common.Events;
 using TaskMarket.Application.Common.Options;
 using TaskMarket.Application.Communication.Commands;
 using TaskMarket.Application.Communication.Policies;
 using TaskMarket.Application.Execution.Commands;
 using TaskMarket.Application.Execution.Policies;
+using TaskMarket.Application.Finance.Commands;
+using TaskMarket.Application.Finance.Policies;
 using TaskMarket.Application.Marketplace.Commands;
 using TaskMarket.Application.Marketplace.Policies;
+using TaskMarket.Domain.Common;
 using TaskMarket.Domain.Execution;
+using TaskMarket.Domain.Finance;
 using TaskMarket.Domain.Marketplace;
 using RecordingSender = TaskMarket.Api.IntegrationTests.Policies.PolicyTests.RecordingSender;
 
 namespace TaskMarket.Api.IntegrationTests.Policies;
 
-/// <summary>Policies P3 to P9: the right command is sent (or scheduled) for the right event (spec section 16).</summary>
+/// <summary>Policies P3 to P11: the right command is sent (or scheduled) for the right event (spec section 16).</summary>
 public class MarketplacePolicyTests
 {
     private static readonly DateTime Now = new(2026, 11, 17, 10, 0, 0, DateTimeKind.Utc);
@@ -138,6 +143,105 @@ public class MarketplacePolicyTests
 
         await policy.Handle(new BiddingClosed(TaskId, 4, AcceptedBidId: null), CancellationToken.None);
         sender.Sent.ShouldHaveSingleItem().ShouldBe(new ReturnTaskToDraft(TaskId, null, 4));
+    }
+
+    [Fact]
+    public async Task P9_HireCancelled_sends_ReturnTaskToDraft_for_that_contract()
+    {
+        var sender = new RecordingSender();
+        var contractId = Guid.NewGuid();
+
+        await new ReturnTaskToDraftPolicy(sender).Handle(
+            new HireCancelled(contractId, TaskId, CustomerId, ProfileId, ContractorId), CancellationToken.None);
+
+        sender.Sent.ShouldHaveSingleItem().ShouldBe(new ReturnTaskToDraft(TaskId, null, null, contractId));
+    }
+
+    [Fact]
+    public async Task P10_ContractorHired_schedules_CancelHire_at_the_payment_deadline()
+    {
+        var scheduler = new FakeJobScheduler();
+        var contractId = Guid.NewGuid();
+        var paymentDue = Now.AddHours(24);
+        var hired = new ContractorHired(contractId, TaskId, CustomerId, ProfileId, ContractorId, 100m, Proposed, paymentDue)
+        {
+            OccurredOnUtc = Now,
+        };
+
+        await new CancelHirePolicy(scheduler).Handle(hired, CancellationToken.None);
+
+        var job = scheduler.Scheduled.ShouldHaveSingleItem();
+        job.Command.ShouldBe(new CancelHire(contractId));
+        job.RunAtUtc.ShouldBe(paymentDue);
+    }
+
+    [Fact]
+    public async Task P11_PaymentMethodAuthorized_sends_CaptureEscrowFunds_for_that_attempt()
+    {
+        var sender = new RecordingSender();
+        var paymentId = Guid.NewGuid();
+        var contractId = Guid.NewGuid();
+
+        await new CaptureEscrowFundsPolicy(sender).Handle(
+            new PaymentMethodAuthorized(paymentId, contractId, CustomerId, 100m, 2), CancellationToken.None);
+
+        sender.Sent.ShouldHaveSingleItem().ShouldBe(new CaptureEscrowFunds(paymentId, contractId, 2));
+    }
+
+    [Fact]
+    public async Task P11_throws_when_the_capture_command_fails_so_the_outbox_retries()
+    {
+        var sender = new RecordingSender { Response = DomainErrors.EscrowPayment.NotFound };
+
+        await Should.ThrowAsync<PolicyCommandFailedException>(() => new CaptureEscrowFundsPolicy(sender).Handle(
+            new PaymentMethodAuthorized(Guid.NewGuid(), Guid.NewGuid(), CustomerId, 100m, 1), CancellationToken.None));
+    }
+
+    // D-079 (owner review): the only way a contract becomes Funded.
+    [Fact]
+    public async Task EscrowFunded_sends_MarkContractFunded_for_that_contract_and_escrow()
+    {
+        var sender = new RecordingSender();
+        var paymentId = Guid.NewGuid();
+        var contractId = Guid.NewGuid();
+        var policy = new MarkContractFundedPolicy(sender);
+        var funded = new EscrowFunded(paymentId, contractId, CustomerId, 100m);
+
+        await policy.Handle(funded, CancellationToken.None);
+        await policy.Handle(funded, CancellationToken.None); // running twice only sends the same no-op command again
+
+        sender.Sent.ShouldBe([new MarkContractFunded(contractId, paymentId), new MarkContractFunded(contractId, paymentId)]);
+    }
+
+    [Fact]
+    public async Task MarkContractFundedPolicy_throws_when_the_command_fails_so_the_outbox_retries()
+    {
+        var sender = new RecordingSender { Response = DomainErrors.JobContract.NotFound };
+
+        await Should.ThrowAsync<PolicyCommandFailedException>(() => new MarkContractFundedPolicy(sender).Handle(
+            new EscrowFunded(Guid.NewGuid(), Guid.NewGuid(), CustomerId, 100m), CancellationToken.None));
+    }
+
+    // D-083 (owner review): release the hold of a cancelled hire.
+    [Fact]
+    public async Task HireCancelled_sends_VoidAuthorization_for_that_contract()
+    {
+        var sender = new RecordingSender();
+        var contractId = Guid.NewGuid();
+
+        await new VoidAuthorizationPolicy(sender).Handle(
+            new HireCancelled(contractId, TaskId, CustomerId, ProfileId, ContractorId), CancellationToken.None);
+
+        sender.Sent.ShouldHaveSingleItem().ShouldBe(new VoidAuthorization(contractId));
+    }
+
+    [Fact]
+    public async Task VoidAuthorizationPolicy_throws_when_the_command_fails_so_the_outbox_retries()
+    {
+        var sender = new RecordingSender { Response = DomainErrors.JobContract.NotFound };
+
+        await Should.ThrowAsync<PolicyCommandFailedException>(() => new VoidAuthorizationPolicy(sender).Handle(
+            new HireCancelled(Guid.NewGuid(), TaskId, CustomerId, ProfileId, ContractorId), CancellationToken.None));
     }
 
     private static TaskPublished Published(int round) =>

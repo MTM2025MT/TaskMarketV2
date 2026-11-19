@@ -51,12 +51,16 @@ internal sealed class BidRepository(AppDbContext dbContext) : IBidRepository
 
 internal sealed class JobContractRepository(AppDbContext dbContext) : IJobContractRepository
 {
+    public Task<JobContract?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.JobContracts.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
     public Task<JobContract?> GetBySourceIdAsync(Guid sourceId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.FirstOrDefaultAsync(x => x.SourceId == sourceId, cancellationToken);
 
-    // Phase 2: every contract is active (cancel/finish come in Phases 3 and 4).
+    // Must match JobContract.IsActive.
     public Task<bool> HasActiveForTaskAsync(Guid taskId, CancellationToken cancellationToken) =>
-        dbContext.JobContracts.AnyAsync(x => x.TaskId == taskId, cancellationToken);
+        dbContext.JobContracts.AnyAsync(
+            x => x.TaskId == taskId && x.Status != JobContractStatus.HireCancelled, cancellationToken);
 
     public void Add(JobContract contract) => dbContext.JobContracts.Add(contract);
 }

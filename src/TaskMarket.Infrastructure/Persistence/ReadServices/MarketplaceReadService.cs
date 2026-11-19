@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using TaskMarket.Application.Common.Paging;
 using TaskMarket.Application.Marketplace.Queries;
+using TaskMarket.Domain.Execution;
 using TaskMarket.Domain.Identity;
 using TaskMarket.Domain.Marketplace;
 
@@ -20,9 +21,10 @@ internal sealed class MarketplaceReadService(AppDbContext dbContext) : IMarketpl
         return rows.Select(r => ToDto(r, includePrivate: true)).FirstOrDefault();
     }
 
+    // A cancelled hire no longer counts: that contractor loses the address and phone (D-075).
     public Task<Guid?> GetHiredContractorAccountIdAsync(Guid taskId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.AsNoTracking()
-            .Where(c => c.TaskId == taskId)
+            .Where(c => c.TaskId == taskId && c.Status != JobContractStatus.HireCancelled)
             .OrderByDescending(c => c.CreatedAtUtc)
             .Select(c => (Guid?)c.ContractorAccountId)
             .FirstOrDefaultAsync(cancellationToken);

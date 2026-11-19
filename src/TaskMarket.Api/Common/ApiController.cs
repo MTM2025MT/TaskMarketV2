@@ -6,7 +6,8 @@ namespace TaskMarket.Api.Common;
 
 /// <summary>
 /// Base controller. Maps ErrorOr errors to ProblemDetails (spec section 14):
-/// Validation -> 400, NotFound -> 404, Conflict (invalid state) -> 409, Forbidden -> 403, Unauthorized -> 401.
+/// Validation -> 400, NotFound -> 404, Conflict (invalid state) -> 409, Forbidden -> 403, Unauthorized -> 401,
+/// Failure -> 503.
 /// </summary>
 [ApiController]
 [Produces("application/json")]
@@ -38,6 +39,7 @@ public abstract class ApiController : ControllerBase
             ErrorType.Conflict => StatusCodes.Status409Conflict,
             ErrorType.Forbidden => StatusCodes.Status403Forbidden,
             ErrorType.Unauthorized => StatusCodes.Status401Unauthorized,
+            ErrorType.Failure => StatusCodes.Status503ServiceUnavailable, // an outside service gave no result (D-077)
             _ => StatusCodes.Status500InternalServerError,
         };
 

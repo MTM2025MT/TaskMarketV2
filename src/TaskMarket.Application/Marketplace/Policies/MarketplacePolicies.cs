@@ -4,6 +4,7 @@ using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Common.Events;
 using TaskMarket.Application.Common.Options;
 using TaskMarket.Application.Marketplace.Commands;
+using TaskMarket.Domain.Execution;
 using TaskMarket.Domain.Marketplace;
 
 namespace TaskMarket.Application.Marketplace.Policies;
@@ -71,15 +72,19 @@ public sealed class RejectOtherBidsPolicy(ISender sender)
 
 /// <summary>
 /// P9: When a task is left without a contractor, return it to draft.
-/// DirectOfferDeclined, DirectOfferExpired, DirectOfferNegotiationEnded, BiddingClosed (no hire) -> ReturnTaskToDraft.
-/// HireCancelled is added in Phase 3 (D-045).
+/// DirectOfferDeclined, DirectOfferExpired, DirectOfferNegotiationEnded, BiddingClosed (no hire), HireCancelled
+/// -> ReturnTaskToDraft.
 /// </summary>
 public sealed class ReturnTaskToDraftPolicy(ISender sender)
     : IDomainEventHandler<DirectOfferDeclined>,
       IDomainEventHandler<DirectOfferExpired>,
       IDomainEventHandler<DirectOfferNegotiationEnded>,
-      IDomainEventHandler<BiddingClosed>
+      IDomainEventHandler<BiddingClosed>,
+      IDomainEventHandler<HireCancelled>
 {
+    public Task Handle(HireCancelled domainEvent, CancellationToken cancellationToken) =>
+        Send(new ReturnTaskToDraft(domainEvent.TaskId, null, null, domainEvent.JobContractId), cancellationToken);
+
     public Task Handle(DirectOfferDeclined domainEvent, CancellationToken cancellationToken) =>
         Send(new ReturnTaskToDraft(domainEvent.TaskId, domainEvent.DirectOfferId, null), cancellationToken);
 

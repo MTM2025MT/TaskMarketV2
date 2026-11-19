@@ -7,11 +7,13 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 using ErrorOr;
 using Mediator;
 using TaskMarket.Api.Controllers;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Infrastructure.Jobs;
+using TaskMarket.Infrastructure.Payments;
 using TaskMarket.Infrastructure.Persistence;
 
 namespace TaskMarket.Api.IntegrationTests.Infrastructure;
@@ -43,6 +45,14 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
     public FakeEmailSender Emails { get; } = new();
     public FakeJobScheduler Jobs { get; } = new();
 
+    /// <summary>What the real FakePaymentGateway answers; tests change this and put it back.</summary>
+    public TestOptionsMonitor<FakePaymentGatewayOptions> PaymentOptions { get; } = new(new FakePaymentGatewayOptions());
+
+    public FakePaymentGateway PaymentGateway => Services.GetRequiredService<FakePaymentGateway>();
+
+    /// <summary>The IPaymentGateway the app uses: the fake, with a test override for void failures.</summary>
+    public TestPaymentGateway TestGateway => Services.GetRequiredService<TestPaymentGateway>();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -61,6 +71,11 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
             services.AddSingleton<IEmailSender>(Emails);
             services.RemoveAll<IJobScheduler>();
             services.AddSingleton<IJobScheduler>(Jobs);
+            services.RemoveAll<IOptionsMonitor<FakePaymentGatewayOptions>>();
+            services.AddSingleton<IOptionsMonitor<FakePaymentGatewayOptions>>(PaymentOptions);
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<TestPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(sp => sp.GetRequiredService<TestPaymentGateway>());
         });
     }
 

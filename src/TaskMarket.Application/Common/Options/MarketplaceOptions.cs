@@ -11,6 +11,16 @@ public sealed class MarketplaceOptions
     public TimeSpan OfferResponseTimeout { get; init; }
     public TimeSpan BiddingWindow { get; init; }
     public TimeSpan PaymentWindow { get; init; }
+
+    /// <summary>Not in spec section 10 (D-073): wait before repeating a gateway call whose outcome is unknown.</summary>
+    public TimeSpan PaymentRetryDelay { get; init; }
+
+    /// <summary>
+    /// Not in spec section 10 (D-073, owner request, default 30): automatic retries of one capture or void whose outcome
+    /// is unknown, all with the same idempotency key. After that the call is recorded as failed and an Admin is alerted.
+    /// </summary>
+    public int PaymentMaxRetries { get; init; }
+
     public TimeSpan NoShowGracePeriod { get; init; }
     public TimeSpan AutoApproveAfter { get; init; }
     public TimeSpan DisputeWindowAfterRejection { get; init; }
@@ -27,6 +37,8 @@ public sealed class MarketplaceOptions
         OfferResponseTimeout > TimeSpan.Zero
         && BiddingWindow > TimeSpan.Zero
         && PaymentWindow > TimeSpan.Zero
+        && PaymentRetryDelay > TimeSpan.Zero
+        && PaymentMaxRetries >= 0
         && NoShowGracePeriod > TimeSpan.Zero
         && AutoApproveAfter > TimeSpan.Zero
         && DisputeWindowAfterRejection > TimeSpan.Zero

@@ -1,6 +1,7 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
 using TaskMarket.Application.Common.Abstractions;
+using TaskMarket.Application.Common.Security;
 using TaskMarket.Infrastructure.Persistence;
 
 namespace TaskMarket.Infrastructure.Email;
@@ -8,6 +9,8 @@ namespace TaskMarket.Infrastructure.Email;
 /// <summary>INotificationService over email (D-046). Plain notices; links come with the frontend.</summary>
 internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSender emailSender) : INotificationService
 {
+    private const int MaxProblemsPerAlert = 100;
+
     public async Task NotifyTaskMatchedAsync(
         Guid taskId, IReadOnlyList<Guid> contractorProfileIds, CancellationToken cancellationToken)
     {
@@ -75,6 +78,100 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
                 $"You were hired for \"{title}\". The customer will now pay into escrow.", cancellationToken);
         }
     }
+
+    public async Task NotifyEscrowFundedAsync(Guid jobContractId, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.CustomerAccountId, "Payment received",
+            $"Your payment for \"{title}\" is now held in escrow.", cancellationToken);
+        await SendIfKnownAsync(contract.ContractorAccountId, "The job is funded",
+            $"The customer's payment for \"{title}\" is now held in escrow.", cancellationToken);
+    }
+
+    public async Task NotifyEscrowFundingFailedAsync(Guid jobContractId, bool outcomeUnknown, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        if (outcomeUnknown)
+        {
+            await SendIfKnownAsync(contract.CustomerAccountId, "We could not confirm your payment",
+                $"The payment provider did not confirm your payment for \"{title}\". Please do not pay again: our team is checking it with the provider. "
+                + "If the payment cannot be confirmed before the payment window ends, the hire will be cancelled.",
+                cancellationToken);
+            return;
+        }
+
+        await SendIfKnownAsync(contract.CustomerAccountId, "Your payment did not go through",
+            $"We could not take your payment for \"{title}\". Please pay again before the payment window ends, or the hire will be cancelled.",
+            cancellationToken);
+    }
+
+    public async Task NotifyAdminsOfPaymentProblemsAsync(IReadOnlyList<PaymentProblem> problems, CancellationToken cancellationToken)
+    {
+        if (problems.Count == 0)
+        {
+            return;
+        }
+
+        var adminEmails = await (
+            from userRole in dbContext.UserRoles.AsNoTracking()
+            join role in dbContext.Roles.AsNoTracking() on userRole.RoleId equals role.Id
+            join user in dbContext.Users.AsNoTracking() on userRole.UserId equals user.Id
+            where role.Name == Roles.Admin && user.Email != null
+            select user.Email!).Distinct().ToListAsync(cancellationToken);
+
+        var shown = problems.Take(MaxProblemsPerAlert)
+            .Select(p => $"- {p.Kind}: contract {p.JobContractId}, escrow payment {p.EscrowPaymentId?.ToString() ?? "none"}. {p.Detail}");
+        var more = problems.Count > MaxProblemsPerAlert ? $"\n... and {problems.Count - MaxProblemsPerAlert} more (see the logs)." : string.Empty;
+        var text = $"{problems.Count} payment(s) need an Admin:\n{string.Join('\n', shown)}{more}";
+
+        foreach (var email in adminEmails)
+        {
+            await emailSender.SendAsync(
+                new EmailMessage(email, "TaskMarket: Payment needs attention",
+                    $"<pre>{WebUtility.HtmlEncode(text)}</pre>", text),
+                cancellationToken);
+        }
+    }
+
+    public async Task NotifyHireCancelledAsync(
+        Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken)
+    {
+        var title = await TaskTitleAsync(taskId, cancellationToken);
+        await SendIfKnownAsync(customerAccountId, "Your hire was cancelled",
+            $"The payment for \"{title}\" was not completed in time, so the hire was cancelled and the task is back in your drafts.",
+            cancellationToken);
+        await SendIfKnownAsync(contractorAccountId, "A hire was cancelled",
+            $"The customer did not complete the payment for \"{title}\" in time, so the hire was cancelled.", cancellationToken);
+    }
+
+    private Task<ContractParties?> ContractPartiesAsync(Guid jobContractId, CancellationToken cancellationToken) =>
+        dbContext.JobContracts.AsNoTracking()
+            .Where(c => c.Id == jobContractId)
+            .Select(c => new ContractParties(c.TaskId, c.CustomerAccountId, c.ContractorAccountId))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    private async Task SendIfKnownAsync(Guid accountId, string subject, string text, CancellationToken cancellationToken)
+    {
+        var email = await EmailOfAsync(accountId, cancellationToken);
+        if (email is not null)
+        {
+            await SendAsync(email, subject, text, cancellationToken);
+        }
+    }
+
+    private sealed record ContractParties(Guid TaskId, Guid CustomerAccountId, Guid ContractorAccountId);
 
     private async Task<string> TaskTitleAsync(Guid taskId, CancellationToken cancellationToken) =>
         await dbContext.Tasks.AsNoTracking().Where(t => t.Id == taskId).Select(t => t.Title).FirstOrDefaultAsync(cancellationToken)

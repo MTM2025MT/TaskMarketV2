@@ -57,6 +57,8 @@ internal sealed class JobContractConfiguration : IEntityTypeConfiguration<JobCon
         // HireContractor idempotency: one contract per accepted offer or bid.
         builder.HasIndex(x => x.SourceId).IsUnique();
         builder.HasIndex(x => x.TaskId);
+        builder.HasIndex(x => new { x.CustomerAccountId, x.CreatedAtUtc });
+        builder.HasIndex(x => new { x.ContractorAccountId, x.CreatedAtUtc });
         builder.AddRowVersion();
         builder.Ignore(x => x.DomainEvents);
         builder.Ignore(x => x.IsActive);

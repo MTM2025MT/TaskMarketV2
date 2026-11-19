@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Mediator;
+using Microsoft.Extensions.Options;
 using TaskMarket.Application.Common.Abstractions;
+using TaskMarket.Infrastructure.Payments;
 
 namespace TaskMarket.Api.IntegrationTests.Infrastructure;
 
@@ -49,6 +51,49 @@ public sealed partial class FakeEmailSender : IEmailSender
 
     [GeneratedRegex(@"accountId=(?<id>[0-9a-fA-F-]{36})&token=(?<token>[A-Za-z0-9_\-]+)")]
     private static partial Regex LinkRegex();
+}
+
+/// <summary>Options a test can change while the host runs, like a reloaded configuration file.</summary>
+public sealed class TestOptionsMonitor<T>(T value) : IOptionsMonitor<T>
+{
+    public T CurrentValue { get; set; } = value;
+
+    public T Get(string? name) => CurrentValue;
+
+    public IDisposable? OnChange(Action<T, string?> listener) => null;
+}
+
+/// <summary>
+/// The real FakePaymentGateway, except that a test can make VoidAuthorization decline or go unanswered. The production
+/// fake always voids successfully (D-083), so the failure paths need this override.
+/// </summary>
+public sealed class TestPaymentGateway(FakePaymentGateway inner) : IPaymentGateway
+{
+    public const string VoidDeclinedCode = "test_void_declined";
+
+    /// <summary>Null: use the fake's success.</summary>
+    public FakePaymentOutcome? VoidOutcome { get; set; }
+
+    public ConcurrentQueue<string> OverriddenVoidKeys { get; } = new();
+
+    public Task<PaymentGatewayResult> AuthorizeAsync(AuthorizePaymentRequest request, CancellationToken cancellationToken) =>
+        inner.AuthorizeAsync(request, cancellationToken);
+
+    public Task<PaymentGatewayResult> CaptureAsync(CapturePaymentRequest request, CancellationToken cancellationToken) =>
+        inner.CaptureAsync(request, cancellationToken);
+
+    public Task<PaymentGatewayResult> VoidAuthorizationAsync(VoidAuthorizationRequest request, CancellationToken cancellationToken)
+    {
+        if (VoidOutcome is null)
+        {
+            return inner.VoidAuthorizationAsync(request, cancellationToken);
+        }
+
+        OverriddenVoidKeys.Enqueue(request.IdempotencyKey);
+        return Task.FromResult(VoidOutcome == FakePaymentOutcome.Decline
+            ? PaymentGatewayResult.Declined(VoidDeclinedCode)
+            : PaymentGatewayResult.Unavailable);
+    }
 }
 
 /// <summary>Records scheduled System commands (no Hangfire in tests).</summary>

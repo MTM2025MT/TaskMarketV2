@@ -4,7 +4,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
+using TaskMarket.Application.Common.Options;
 using TaskMarket.Infrastructure.Jobs;
+using TaskMarket.Infrastructure.Payments;
 using TaskMarket.Infrastructure.Persistence;
 
 namespace TaskMarket.Infrastructure;
@@ -17,6 +19,9 @@ public static class InfrastructureStartup
     /// </summary>
     public static async Task UseInfrastructureAsync(this WebApplication app)
     {
+        app.Services.GetRequiredService<IOptions<FakePaymentGatewayOptions>>().Value
+            .EnsureAllowedIn(app.Environment.EnvironmentName);
+
         await DatabaseInitializer.InitializeAsync(app.Services);
 
         if (!app.Configuration.GetValue("Hangfire:Enabled", true))
@@ -29,6 +34,12 @@ public static class InfrastructureStartup
             OutboxProcessorJob.RecurringJobId,
             job => job.RunAsync(CancellationToken.None),
             outbox.Cron);
+
+        var reconciliation = app.Services.GetRequiredService<IOptions<PaymentReconciliationOptions>>().Value;
+        app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<PaymentReconciliationJob>(
+            PaymentReconciliationJob.RecurringJobId,
+            job => job.RunAsync(CancellationToken.None),
+            reconciliation.Cron); // UTC
 
         if (app.Environment.IsDevelopment())
         {

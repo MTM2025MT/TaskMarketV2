@@ -351,6 +351,48 @@ public class TaskItemTests
         task.Status.ShouldBe(TaskItemStatus.OfferPending);
     }
 
+    // P9 on HireCancelled (row 2.3, D-045): the task returns for that contract only.
+    [Fact]
+    public void Given_assigned_task_When_ReturnTaskToDraft_for_its_cancelled_contract_Then_TaskReturnedToDraft()
+    {
+        var contractId = Guid.NewGuid();
+        var task = Published();
+        task.MarkAssigned(contractId, AgreedDate, Now);
+
+        task.ReturnToDraft(null, null, hasActiveContract: false, Now, contractId).IsError.ShouldBeFalse();
+
+        task.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskReturnedToDraft>();
+        task.Status.ShouldBe(TaskItemStatus.Draft);
+        task.JobContractId.ShouldBeNull();
+        task.ScheduledDateUtc.ShouldBe(AgreedDate);
+    }
+
+    [Fact]
+    public void Given_assigned_task_When_ReturnTaskToDraft_for_another_contract_Then_nothing_happens()
+    {
+        var contractId = Guid.NewGuid();
+        var task = Published();
+        task.MarkAssigned(contractId, AgreedDate, Now);
+
+        task.ReturnToDraft(null, null, hasActiveContract: false, Now, Guid.NewGuid()).IsError.ShouldBeFalse();
+
+        task.DomainEvents.ShouldBeEmpty();
+        task.Status.ShouldBe(TaskItemStatus.Assigned);
+        task.JobContractId.ShouldBe(contractId);
+    }
+
+    [Fact]
+    public void Given_assigned_task_with_active_contract_When_ReturnTaskToDraft_Then_HasActiveContract()
+    {
+        var contractId = Guid.NewGuid();
+        var task = Published();
+        task.MarkAssigned(contractId, AgreedDate, Now);
+
+        task.ReturnToDraft(null, null, hasActiveContract: true, Now, contractId)
+            .FirstError.ShouldBe(DomainErrors.Task.HasActiveContract);
+        task.Status.ShouldBe(TaskItemStatus.Assigned);
+    }
+
     // D-055: the full address is required to leave the draft.
     [Fact]
     public void Given_draft_without_street_or_building_When_SendDirectOffer_Then_validation_errors()

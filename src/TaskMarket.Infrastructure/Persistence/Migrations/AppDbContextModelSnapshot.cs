@@ -238,7 +238,16 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CustomerAccountId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("FundedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("HireCancelledAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime>("HiredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("PaymentDueAtUtc")
                         .HasColumnType("datetime2");
 
                     b.Property<decimal>("Price")
@@ -281,7 +290,86 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TaskId");
 
+                    b.HasIndex("ContractorAccountId", "CreatedAtUtc");
+
+                    b.HasIndex("CustomerAccountId", "CreatedAtUtc");
+
                     b.ToTable("JobContracts", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.EscrowPayment", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("AuthorizationAttempt")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("AuthorizedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("FundedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("GatewayAuthorizationReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("GatewayCaptureReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("GatewayRetryCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("GatewayVoidReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid>("JobContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("LastFailureCode")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("NeedsAdmin")
+                        .HasColumnType("bit");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("VoidedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerAccountId");
+
+                    b.HasIndex("JobContractId")
+                        .IsUnique();
+
+                    b.ToTable("EscrowPayments", (string)null);
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Identity.ContractorProfile", b =>
@@ -960,6 +1048,21 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.HasOne("TaskMarket.Domain.Marketplace.TaskItem", null)
                         .WithMany()
                         .HasForeignKey("TaskId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.EscrowPayment", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Execution.JobContract", null)
+                        .WithMany()
+                        .HasForeignKey("JobContractId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
