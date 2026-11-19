@@ -46,7 +46,7 @@ internal sealed class JobContractReadService(AppDbContext dbContext) : IJobContr
             : new EscrowStateDto(e.Status.ToString(), e.Amount, e.AuthorizationAttempt, e.LastFailureCode, e.AuthorizedAtUtc, e.FundedAtUtc);
         return new JobContractDto(c.Id, c.TaskId, row.TaskTitle, c.CustomerAccountId, c.ContractorProfileId, c.ContractorAccountId,
             c.Price, c.ScheduledDateUtc, c.Status.ToString(), c.HiredAtUtc, c.PaymentDueAtUtc, c.HireCancelledAtUtc,
-            c.CreatedAtUtc, c.UpdatedAtUtc, escrow);
+            c.FundedAtUtc, c.CreatedAtUtc, c.UpdatedAtUtc, escrow);
     }
 
     private sealed record ContractRow(JobContract Contract, string TaskTitle, EscrowPayment? Payment);

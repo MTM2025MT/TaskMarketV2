@@ -31,8 +31,12 @@ public sealed record AuthorizePaymentRequest(string IdempotencyKey, decimal Amou
 /// <param name="AuthorizationReference">The provider's reference of the authorization.</param>
 public sealed record CapturePaymentRequest(string IdempotencyKey, decimal Amount, string AuthorizationReference);
 
+/// <param name="IdempotencyKey">{EscrowPaymentId}:{operation} (spec section 5, D-071).</param>
+/// <param name="AuthorizationReference">The provider's reference of the authorization to release.</param>
+public sealed record VoidAuthorizationRequest(string IdempotencyKey, string AuthorizationReference);
+
 /// <summary>
-/// Payment provider (spec sections 3 and 12). Only a fake exists for now. Phase 3a has the two operations it uses;
+/// Payment provider (spec sections 3 and 12). Only a fake exists for now. Phase 3a has the operations it uses;
 /// refund, split and payout are added with their rows. The same key must always give the same result.
 /// </summary>
 public interface IPaymentGateway
@@ -40,4 +44,7 @@ public interface IPaymentGateway
     Task<PaymentGatewayResult> AuthorizeAsync(AuthorizePaymentRequest request, CancellationToken cancellationToken);
 
     Task<PaymentGatewayResult> CaptureAsync(CapturePaymentRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Releases an authorization that will never be captured (D-083). Not in spec section 12 (owner request).</summary>
+    Task<PaymentGatewayResult> VoidAuthorizationAsync(VoidAuthorizationRequest request, CancellationToken cancellationToken);
 }

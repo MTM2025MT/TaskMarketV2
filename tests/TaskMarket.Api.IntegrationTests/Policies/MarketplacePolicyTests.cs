@@ -197,6 +197,53 @@ public class MarketplacePolicyTests
             new PaymentMethodAuthorized(Guid.NewGuid(), Guid.NewGuid(), CustomerId, 100m, 1), CancellationToken.None));
     }
 
+    // D-079 (owner review): the only way a contract becomes Funded.
+    [Fact]
+    public async Task EscrowFunded_sends_MarkContractFunded_for_that_contract_and_escrow()
+    {
+        var sender = new RecordingSender();
+        var paymentId = Guid.NewGuid();
+        var contractId = Guid.NewGuid();
+        var policy = new MarkContractFundedPolicy(sender);
+        var funded = new EscrowFunded(paymentId, contractId, CustomerId, 100m);
+
+        await policy.Handle(funded, CancellationToken.None);
+        await policy.Handle(funded, CancellationToken.None); // running twice only sends the same no-op command again
+
+        sender.Sent.ShouldBe([new MarkContractFunded(contractId, paymentId), new MarkContractFunded(contractId, paymentId)]);
+    }
+
+    [Fact]
+    public async Task MarkContractFundedPolicy_throws_when_the_command_fails_so_the_outbox_retries()
+    {
+        var sender = new RecordingSender { Response = DomainErrors.JobContract.NotFound };
+
+        await Should.ThrowAsync<PolicyCommandFailedException>(() => new MarkContractFundedPolicy(sender).Handle(
+            new EscrowFunded(Guid.NewGuid(), Guid.NewGuid(), CustomerId, 100m), CancellationToken.None));
+    }
+
+    // D-083 (owner review): release the hold of a cancelled hire.
+    [Fact]
+    public async Task HireCancelled_sends_VoidAuthorization_for_that_contract()
+    {
+        var sender = new RecordingSender();
+        var contractId = Guid.NewGuid();
+
+        await new VoidAuthorizationPolicy(sender).Handle(
+            new HireCancelled(contractId, TaskId, CustomerId, ProfileId, ContractorId), CancellationToken.None);
+
+        sender.Sent.ShouldHaveSingleItem().ShouldBe(new VoidAuthorization(contractId));
+    }
+
+    [Fact]
+    public async Task VoidAuthorizationPolicy_throws_when_the_command_fails_so_the_outbox_retries()
+    {
+        var sender = new RecordingSender { Response = DomainErrors.JobContract.NotFound };
+
+        await Should.ThrowAsync<PolicyCommandFailedException>(() => new VoidAuthorizationPolicy(sender).Handle(
+            new HireCancelled(Guid.NewGuid(), TaskId, CustomerId, ProfileId, ContractorId), CancellationToken.None));
+    }
+
     private static TaskPublished Published(int round) =>
         new(TaskId, CustomerId, 1, "Springfield", round, Now.AddDays(3)) { OccurredOnUtc = Now };
 }

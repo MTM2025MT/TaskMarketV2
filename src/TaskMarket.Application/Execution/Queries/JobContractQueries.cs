@@ -30,6 +30,7 @@ public sealed record JobContractDto(
     DateTime HiredAtUtc,
     DateTime PaymentDueAtUtc,
     DateTime? HireCancelledAtUtc,
+    DateTime? FundedAtUtc,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
     EscrowStateDto? Escrow)

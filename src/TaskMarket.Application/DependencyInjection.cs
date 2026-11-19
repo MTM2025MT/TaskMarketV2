@@ -22,6 +22,11 @@ public static class DependencyInjection
             .Validate(o => o.IsValid(), "The 'Marketplace' configuration section is missing or invalid (spec section 10).")
             .ValidateOnStart();
 
+        services.AddOptions<PaymentReconciliationOptions>()
+            .Bind(configuration.GetSection(PaymentReconciliationOptions.SectionName))
+            .Validate(o => o.IsValid(), "Payments:Reconciliation needs a Cron expression and a positive GracePeriod.")
+            .ValidateOnStart();
+
         services.AddOptions<AccountOptions>()
             .Bind(configuration.GetSection(AccountOptions.SectionName))
             .Validate(o => o.EmailConfirmationTokenLifetime > TimeSpan.Zero, "Account:EmailConfirmationTokenLifetime must be positive.")

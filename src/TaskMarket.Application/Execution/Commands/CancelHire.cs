@@ -14,8 +14,10 @@ namespace TaskMarket.Application.Execution.Commands;
 /// <summary>
 /// 2.3 System CancelHire (sent by the P10 timer) -> HireCancelled. Does nothing if the escrow is funded or the state has
 /// moved on. Runs under the contract's payment lock, so it cannot overlap the start of a capture (D-074). While a capture
-/// has an unknown outcome the money may have moved, so the decision waits and is retried after PaymentRetryDelay (D-073).
-/// The escrow is only read here (spec section 4).
+/// has an unknown outcome the money may have moved, so the decision waits and is retried after PaymentRetryDelay; the
+/// wait ends when the capture is settled or gives up after PaymentMaxRetries (D-073). This is a money decision, so it
+/// reads the escrow, the source of truth (D-089), not the contract's Funded copy: a funding not yet copied by
+/// MarkContractFunded still stops the cancellation. The escrow is only read here (spec section 4).
 /// </summary>
 public sealed record CancelHire(Guid JobContractId) : ICommand<ErrorOr<Success>>;
 
