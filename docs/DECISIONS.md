@@ -395,7 +395,7 @@ is reached at the end of Phase 3b.
 The owner was away during this phase and asked for the safest option that matches the spec, marked for review. The owner
 reviewed them on 2026-11-19: most were approved, and D-073, D-079 and D-083 were changed (see each entry). A second review
 the same day approved D-087 and D-088 and changed D-086 and D-083 again. A third review approved D-086, D-083 and D-092
-and asked for D-094. No Phase 3a entry is waiting for review.
+and asked for D-094, which the owner then approved. No Phase 3a entry is waiting for review.
 
 **D-070 · 2026-11-19 · EscrowPayment is created by the first AuthorizePaymentMethod and has two in-progress states**
 Reason: §7 has no creation event. The row (one per contract, unique index) is saved before the gateway is called, so the
@@ -666,3 +666,4 @@ Tests: retry after a granted, a failed and an unknown authorization; gateway dow
 a hold found after cancellation; a failure found after the window; an authorization left in flight.
 **⚠ Spec conflict:** the command `ConfirmEscrowAuthorization` and the `ConfirmedLater` flag are not in §7 (requested by the
 owner).
+**✅ Approved by owner, 2026-11-19** (after the third review).
