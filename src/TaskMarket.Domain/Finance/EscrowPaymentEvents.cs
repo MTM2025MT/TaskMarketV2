@@ -10,13 +10,18 @@ public sealed record PaymentMethodAuthorized(
     decimal Amount,
     int AuthorizationAttempt) : DomainEvent;
 
-/// <summary>2.1 AuthorizePaymentMethod was declined; the customer can retry within the payment window.</summary>
+/// <summary>
+/// 2.1 AuthorizePaymentMethod failed; the customer can retry within the payment window. <paramref name="ConfirmedLater"/>
+/// is true when the hourly job resolved an authorization that never answered (D-094): the customer is told to pay again,
+/// and the hire is checked again in case the payment window is already over.
+/// </summary>
 public sealed record PaymentAuthorizationFailed(
     Guid EscrowPaymentId,
     Guid JobContractId,
     Guid CustomerAccountId,
     int AuthorizationAttempt,
-    string FailureCode) : DomainEvent;
+    string FailureCode,
+    bool ConfirmedLater = false) : DomainEvent;
 
 /// <summary>2.2 CaptureEscrowFunds succeeded (triggers MarkContractFundedPolicy, D-079; P12 in Phase 4).</summary>
 public sealed record EscrowFunded(

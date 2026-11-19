@@ -443,19 +443,131 @@ public class EscrowPaymentTests
         payment.RecordVoidOutcomeUnknown(1, Later).ShouldBe(GatewayRetryDecision.NotInProgress);
     }
 
-    // No reference exists for an authorization whose outcome is unknown, so the Admin is alerted instead.
+    // D-094: an authorization with an unknown outcome is left to the confirmation job, not voided or failed at once.
     [Fact]
-    public void Given_authorization_with_unknown_outcome_When_BeginVoid_Then_AuthorizationVoidFailed_at_once()
+    public void Given_authorization_with_unknown_outcome_When_BeginVoid_Then_nothing_happens()
+    {
+        foreach (var payment in new[] { Authorizing(), UnconfirmedAuthorization() })
+        {
+            payment.BeginVoid(Later).ShouldBeFalse();
+
+            payment.Status.ShouldBe(EscrowPaymentStatus.Authorizing);
+            payment.NeedsAdmin.ShouldBeFalse();
+            payment.DomainEvents.ShouldBeEmpty();
+        }
+    }
+
+    // ---- D-094: an authorization that never answered is confirmed like a capture
+
+    private static EscrowPayment UnconfirmedAuthorization()
     {
         var payment = Authorizing();
+        payment.RecordAuthorizationOutcomeUnknown(1, Now);
+        payment.ClearDomainEvents();
+        return payment;
+    }
 
-        payment.BeginVoid(Later).ShouldBeFalse();
+    [Fact]
+    public void Given_authorizing_When_outcome_unknown_Then_it_waits_for_confirmation_once()
+    {
+        var payment = Authorizing();
+        payment.IsAuthorizationUnconfirmed.ShouldBeFalse(); // in flight
 
-        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<AuthorizationVoidFailed>();
-        evt.FailureCode.ShouldBe(EscrowPayment.AuthorizationOutcomeUnknownCode);
-        evt.OutcomeUnknown.ShouldBeTrue();
-        payment.Status.ShouldBe(EscrowPaymentStatus.VoidFailed);
+        payment.RecordAuthorizationOutcomeUnknown(1, Later);
+        payment.RecordAuthorizationOutcomeUnknown(1, Later.AddMinutes(1));
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<EscrowAwaitingConfirmation>();
+        evt.AuthorizationAttempt.ShouldBe(1);
+        payment.Status.ShouldBe(EscrowPaymentStatus.Authorizing);
+        payment.ConfirmationStartedAtUtc.ShouldBe(Later);
+        payment.IsAuthorizationUnconfirmed.ShouldBeTrue();
+        payment.IsAwaitingConfirmation.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Given_unconfirmed_authorization_When_customer_authorizes_again_Then_refused_until_resolved()
+    {
+        var payment = UnconfirmedAuthorization();
+
+        payment.BeginAuthorization(Later).FirstError.ShouldBe(DomainErrors.EscrowPayment.PaymentBeingConfirmed);
+
+        payment.RecordAuthorizationSucceeded(1, "late-answer", Later); // only the status check settles it
+        payment.Status.ShouldBe(EscrowPaymentStatus.Authorizing);
+        payment.DomainEvents.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Given_unconfirmed_authorization_When_confirmed_granted_Then_failed_attempt_whose_hold_must_be_voided()
+    {
+        var payment = UnconfirmedAuthorization();
+
+        payment.RecordAuthorizationConfirmedSucceeded("auth-1", confirmedLater: true, Later);
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<PaymentAuthorizationFailed>();
+        evt.FailureCode.ShouldBe(EscrowPayment.AuthorizationConfirmedLateCode);
+        evt.ConfirmedLater.ShouldBeTrue();
+        payment.Status.ShouldBe(EscrowPaymentStatus.AuthorizationFailed);
+        payment.GatewayAuthorizationReference.ShouldBe("auth-1");
+        payment.HasHoldToVoidBeforeNewAttempt.ShouldBeTrue();
+        payment.BeginAuthorization(Later).FirstError.ShouldBe(DomainErrors.EscrowPayment.PreviousHoldNotReleased);
+
+        payment.RecordPreviousAuthorizationVoided("void-1", Later);
+        payment.BeginAuthorization(Later).IsError.ShouldBeFalse();
+        payment.AuthorizationAttempt.ShouldBe(2);
+        payment.ConfirmationStartedAtUtc.ShouldBeNull();
+        payment.IsAuthorizationUnconfirmed.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Given_unconfirmed_authorization_When_confirmed_failed_Then_a_new_attempt_may_start()
+    {
+        var payment = UnconfirmedAuthorization();
+
+        payment.RecordAuthorizationConfirmedFailed("fake_not_found", confirmedLater: false, Later);
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<PaymentAuthorizationFailed>();
+        evt.ConfirmedLater.ShouldBeFalse();
+        payment.Status.ShouldBe(EscrowPaymentStatus.AuthorizationFailed);
+        payment.HasHoldToVoidBeforeNewAttempt.ShouldBeFalse();
+        payment.BeginAuthorization(Later).IsError.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Given_unconfirmed_authorization_When_still_unknown_after_the_limit_Then_EscrowConfirmationTimedOut()
+    {
+        var payment = UnconfirmedAuthorization();
+
+        payment.RecordConfirmationStillUnknown(ConfirmationMaxDuration, Now + ConfirmationMaxDuration).ShouldBeTrue();
+
+        payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<EscrowConfirmationTimedOut>();
         payment.NeedsAdmin.ShouldBeTrue();
+        payment.RecordAuthorizationConfirmedSucceeded("auth-1", true, Later); // handed to the Admins
+        payment.Status.ShouldBe(EscrowPaymentStatus.Authorizing);
+    }
+
+    [Fact]
+    public void Given_authorization_confirmed_late_When_the_hire_is_cancelled_Then_its_hold_is_voided()
+    {
+        var payment = UnconfirmedAuthorization();
+        payment.RecordAuthorizationConfirmedSucceeded("auth-1", true, Now);
+
+        payment.BeginVoid(Later).ShouldBeTrue();
+
+        payment.Status.ShouldBe(EscrowPaymentStatus.Voiding);
+        payment.VoidIdempotencyKey().ShouldBe($"{payment.Id}:void-1");
+    }
+
+    [Fact]
+    public void Confirmation_results_for_an_authorization_in_flight_or_settled_do_nothing()
+    {
+        foreach (var payment in new[] { Authorizing(), Authorized(), Funded() })
+        {
+            var status = payment.Status;
+            payment.RecordAuthorizationConfirmedSucceeded("x", true, Later);
+            payment.RecordAuthorizationConfirmedFailed("x", true, Later);
+            payment.Status.ShouldBe(status);
+            payment.DomainEvents.ShouldBeEmpty();
+        }
     }
 
     [Fact]

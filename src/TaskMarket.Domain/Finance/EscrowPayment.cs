@@ -5,7 +5,10 @@ namespace TaskMarket.Domain.Finance;
 
 public enum EscrowPaymentStatus
 {
-    /// <summary>A gateway authorization is in progress, or its outcome is not known yet (D-070, D-073).</summary>
+    /// <summary>
+    /// A gateway authorization is in progress, or it answered "unknown" and waits for confirmation (ConfirmationStartedAtUtc
+    /// set, D-094). See <see cref="EscrowPayment.IsAuthorizationUnconfirmed"/>.
+    /// </summary>
     Authorizing = 1,
 
     /// <summary>The gateway declined the authorization; the customer can retry within the payment window.</summary>
@@ -77,7 +80,9 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
 {
     public const string VoidOutcomeUnknownCode = "void_outcome_unknown";
     public const string RefundOutcomeUnknownCode = "refund_outcome_unknown";
-    public const string AuthorizationOutcomeUnknownCode = "authorization_outcome_unknown";
+
+    /// <summary>An authorization that never answered turned out to be granted; its hold is voided, not used (D-094).</summary>
+    public const string AuthorizationConfirmedLateCode = "authorization_confirmed_late";
 
     public Guid JobContractId { get; private set; }
     public Guid CustomerAccountId { get; private set; }
@@ -132,9 +137,24 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     /// <summary>Spec section 5 idempotency key for refunding the capture of the current attempt (D-091).</summary>
     public string RefundIdempotencyKey() => $"{Id}:refund-{AuthorizationAttempt}";
 
-    /// <summary>True when the customer's previous authorization still holds money and must be voided first (D-083).</summary>
+    /// <summary>
+    /// True when the customer's previous authorization still holds money and must be voided first (D-083): a capture
+    /// failed, or an authorization that never answered was later found to be granted (D-094).
+    /// </summary>
     public bool HasHoldToVoidBeforeNewAttempt =>
-        Status == EscrowPaymentStatus.FundingFailed && GatewayAuthorizationReference is not null;
+        Status is EscrowPaymentStatus.FundingFailed or EscrowPaymentStatus.AuthorizationFailed
+        && GatewayAuthorizationReference is not null;
+
+    /// <summary>
+    /// The authorization call of the current attempt answered "unknown" (D-094). The gateway is asked about it in the
+    /// background, like a capture waiting for confirmation (D-086). A plain <c>Authorizing</c> without this is a call
+    /// still in flight.
+    /// </summary>
+    public bool IsAuthorizationUnconfirmed =>
+        Status == EscrowPaymentStatus.Authorizing && ConfirmationStartedAtUtc is not null;
+
+    /// <summary>A capture or an authorization waits for confirmation (D-086, D-094); the hire waits for the deadline.</summary>
+    public bool IsAwaitingConfirmation => Status == EscrowPaymentStatus.AwaitingConfirmation || IsAuthorizationUnconfirmed;
 
     /// <summary>First AuthorizePaymentMethod of a contract (D-070). Raises no event: the outcome does.</summary>
     public static ErrorOr<EscrowPayment> Open(Guid jobContractId, Guid customerAccountId, decimal amount, DateTime nowUtc)
@@ -169,13 +189,18 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
             return DomainErrors.EscrowPayment.PaymentUnderReview;
         }
 
+        if (HasHoldToVoidBeforeNewAttempt)
+        {
+            return DomainErrors.EscrowPayment.PreviousHoldNotReleased;
+        }
+
         switch (Status)
         {
+            case EscrowPaymentStatus.Authorizing when ConfirmationStartedAtUtc is not null:
+                return DomainErrors.EscrowPayment.PaymentBeingConfirmed; // resolve it with the status check first (D-094)
+
             case EscrowPaymentStatus.Authorizing:
                 return Result.Success;
-
-            case EscrowPaymentStatus.FundingFailed when GatewayAuthorizationReference is not null:
-                return DomainErrors.EscrowPayment.PreviousHoldNotReleased;
 
             case EscrowPaymentStatus.AuthorizationFailed:
             case EscrowPaymentStatus.FundingFailed:
@@ -184,6 +209,7 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
                 GatewayAuthorizationReference = null;
                 AuthorizedAtUtc = null;
                 LastFailureCode = null;
+                ConfirmationStartedAtUtc = null;
                 Touch(nowUtc);
                 return Result.Success;
 
@@ -226,9 +252,9 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     /// <summary>2.1 -> PaymentMethodAuthorized. Does nothing if this attempt was already settled.</summary>
     public void RecordAuthorizationSucceeded(int attempt, string gatewayReference, DateTime nowUtc)
     {
-        if (!IsInProgress(EscrowPaymentStatus.Authorizing, attempt))
+        if (!IsInProgress(EscrowPaymentStatus.Authorizing, attempt) || ConfirmationStartedAtUtc is not null)
         {
-            return;
+            return; // an unconfirmed authorization is settled only by the status check (D-094)
         }
 
         Status = EscrowPaymentStatus.Authorized;
@@ -243,17 +269,52 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     /// <summary>2.1 -> PaymentAuthorizationFailed. Does nothing if this attempt was already settled.</summary>
     public void RecordAuthorizationDeclined(int attempt, string failureCode, DateTime nowUtc)
     {
-        if (!IsInProgress(EscrowPaymentStatus.Authorizing, attempt))
+        if (IsInProgress(EscrowPaymentStatus.Authorizing, attempt) && ConfirmationStartedAtUtc is null)
+        {
+            FailAuthorization(failureCode, confirmedLater: false, nowUtc);
+        }
+    }
+
+    /// <summary>
+    /// 2.1 with no answer from the provider (D-094). The attempt starts waiting for confirmation: EscrowAwaitingConfirmation
+    /// lets the hire wait for the confirmation deadline, and the hourly job asks the gateway about the authorization's key.
+    /// Also used by that job for an authorization left in flight (for example after a crash). Does nothing twice.
+    /// </summary>
+    public void RecordAuthorizationOutcomeUnknown(int attempt, DateTime nowUtc)
+    {
+        if (!IsInProgress(EscrowPaymentStatus.Authorizing, attempt) || ConfirmationStartedAtUtc is not null)
         {
             return;
         }
 
-        Status = EscrowPaymentStatus.AuthorizationFailed;
-        LastFailureCode = failureCode;
-        AddDomainEvent(new PaymentAuthorizationFailed(Id, JobContractId, CustomerAccountId, attempt, failureCode)
+        ConfirmationStartedAtUtc = nowUtc;
+        Touch(nowUtc);
+        AddDomainEvent(new EscrowAwaitingConfirmation(Id, JobContractId, CustomerAccountId, attempt) { OccurredOnUtc = nowUtc });
+    }
+
+    /// <summary>
+    /// D-094: the gateway says the unconfirmed authorization was granted. The hold is not used: the attempt counts as failed
+    /// (PaymentAuthorizationFailed) and its hold must be voided before any new attempt (D-083). <paramref name="confirmedLater"/>
+    /// is true when the background job found it, so the customer is told to pay again.
+    /// </summary>
+    public void RecordAuthorizationConfirmedSucceeded(string gatewayReference, bool confirmedLater, DateTime nowUtc)
+    {
+        if (!IsAuthorizationUnconfirmed || NeedsAdmin)
         {
-            OccurredOnUtc = nowUtc,
-        });
+            return;
+        }
+
+        GatewayAuthorizationReference = gatewayReference;
+        FailAuthorization(AuthorizationConfirmedLateCode, confirmedLater, nowUtc);
+    }
+
+    /// <summary>D-094: the gateway says the unconfirmed authorization did not happen. A new attempt may start.</summary>
+    public void RecordAuthorizationConfirmedFailed(string failureCode, bool confirmedLater, DateTime nowUtc)
+    {
+        if (IsAuthorizationUnconfirmed && !NeedsAdmin)
+        {
+            FailAuthorization(failureCode, confirmedLater, nowUtc);
+        }
     }
 
     /// <summary>
@@ -356,12 +417,13 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     }
 
     /// <summary>
-    /// D-086: the gateway still gives no result. After <paramref name="maxDuration"/> since the confirmation started the
-    /// background checks stop, NeedsAdmin is set and EscrowConfirmationTimedOut alerts the Admins. Returns true then.
+    /// D-086, D-094: the gateway still gives no result about the capture or authorization waiting for confirmation. After
+    /// <paramref name="maxDuration"/> since the confirmation started the background checks stop, NeedsAdmin is set and
+    /// EscrowConfirmationTimedOut alerts the Admins. Returns true then.
     /// </summary>
     public bool RecordConfirmationStillUnknown(TimeSpan maxDuration, DateTime nowUtc)
     {
-        if (Status != EscrowPaymentStatus.AwaitingConfirmation || NeedsAdmin || nowUtc < ConfirmationStartedAtUtc + maxDuration)
+        if (!IsAwaitingConfirmation || NeedsAdmin || nowUtc < ConfirmationStartedAtUtc + maxDuration)
         {
             return false;
         }
@@ -418,9 +480,9 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
 
     /// <summary>
     /// Start of VoidAuthorization after the hire was cancelled (D-083). Returns true when the gateway must be called.
-    /// Only an authorization that was granted, never captured and not voided yet is voided. A capture waiting for
-    /// confirmation is left alone (voiding could hide a charge; the confirmation decides, D-086). An authorization with an
-    /// unknown outcome has no reference to void, so it fails at once with AuthorizationVoidFailed and the Admins are alerted.
+    /// Only an authorization that was granted, never captured and not voided yet is voided. A capture or an authorization
+    /// still waiting for confirmation is left alone: the hourly confirmation job decides and voids or refunds when the
+    /// result is known (D-086, D-094).
     /// </summary>
     public bool BeginVoid(DateTime nowUtc)
     {
@@ -430,15 +492,12 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
                 return true;
 
             case EscrowPaymentStatus.Authorized:
-            case EscrowPaymentStatus.FundingFailed when !NeedsAdmin && GatewayAuthorizationReference is not null:
+            case EscrowPaymentStatus.FundingFailed or EscrowPaymentStatus.AuthorizationFailed
+                when !NeedsAdmin && GatewayAuthorizationReference is not null:
                 Status = EscrowPaymentStatus.Voiding;
                 GatewayRetryCount = 0;
                 Touch(nowUtc);
                 return true;
-
-            case EscrowPaymentStatus.Authorizing:
-                FailVoid(AuthorizationOutcomeUnknownCode, outcomeUnknown: true, nowUtc);
-                return false;
 
             default:
                 return false;
@@ -497,6 +556,17 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
         FundedAtUtc = nowUtc;
         LastFailureCode = null;
         AddDomainEvent(new EscrowFunded(Id, JobContractId, CustomerAccountId, Amount) { OccurredOnUtc = nowUtc });
+    }
+
+    private void FailAuthorization(string failureCode, bool confirmedLater, DateTime nowUtc)
+    {
+        Status = EscrowPaymentStatus.AuthorizationFailed;
+        LastFailureCode = failureCode;
+        AddDomainEvent(new PaymentAuthorizationFailed(
+            Id, JobContractId, CustomerAccountId, AuthorizationAttempt, failureCode, confirmedLater)
+        {
+            OccurredOnUtc = nowUtc,
+        });
     }
 
     private void FailFunding(string failureCode, DateTime nowUtc)
