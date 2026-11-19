@@ -133,4 +133,105 @@ public class JobContractTests
 
         contract.EnsureAwaitingPayment(Now).FirstError.ShouldBe(DomainErrors.JobContract.NotAwaitingPayment);
     }
+
+    // ---- D-079 (owner review): MarkContractFunded -> ContractMarkedFunded, checked against the escrow (D-089)
+
+    private static readonly Guid EscrowId = Guid.NewGuid();
+
+    [Fact]
+    public void Given_funded_escrow_of_this_contract_with_the_price_When_MarkFunded_Then_ContractMarkedFunded()
+    {
+        var contract = Hired();
+
+        contract.MarkFunded(EscrowId, contract.Id, escrowIsFunded: true, 150m, Now.AddMinutes(5)).IsError.ShouldBeFalse();
+
+        var evt = contract.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ContractMarkedFunded>();
+        evt.JobContractId.ShouldBe(contract.Id);
+        evt.TaskId.ShouldBe(contract.TaskId);
+        evt.EscrowPaymentId.ShouldBe(EscrowId);
+        evt.Amount.ShouldBe(150m);
+        contract.Status.ShouldBe(JobContractStatus.Funded);
+        contract.FundedAtUtc.ShouldBe(Now.AddMinutes(5));
+        contract.IsActive.ShouldBeTrue();
+        contract.EnsureAwaitingPayment(Now).FirstError.ShouldBe(DomainErrors.JobContract.NotAwaitingPayment);
+    }
+
+    [Fact]
+    public void Given_funded_contract_When_MarkFunded_again_Then_nothing_happens()
+    {
+        var contract = Hired();
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, Now);
+        contract.ClearDomainEvents();
+
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, Now.AddHours(1)).IsError.ShouldBeFalse();
+
+        contract.DomainEvents.ShouldBeEmpty();
+        contract.FundedAtUtc.ShouldBe(Now);
+    }
+
+    // A confirmation that arrives after the payment window (D-073) still funds the contract.
+    [Fact]
+    public void Given_window_ended_but_hire_not_cancelled_When_MarkFunded_Then_Funded()
+    {
+        var contract = Hired();
+
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, PaymentDue.AddHours(2)).IsError.ShouldBeFalse();
+
+        contract.Status.ShouldBe(JobContractStatus.Funded);
+    }
+
+    [Fact]
+    public void Given_escrow_of_another_contract_When_MarkFunded_Then_refused()
+    {
+        var contract = Hired();
+
+        contract.MarkFunded(EscrowId, Guid.NewGuid(), true, 150m, Now).FirstError
+            .ShouldBe(DomainErrors.JobContract.EscrowOfAnotherContract);
+        contract.Status.ShouldBe(JobContractStatus.AwaitingPayment);
+        contract.DomainEvents.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Given_escrow_not_funded_When_MarkFunded_Then_refused()
+    {
+        var contract = Hired();
+
+        contract.MarkFunded(EscrowId, contract.Id, false, 150m, Now).FirstError.ShouldBe(DomainErrors.JobContract.EscrowNotFunded);
+        contract.Status.ShouldBe(JobContractStatus.AwaitingPayment);
+    }
+
+    [Theory]
+    [InlineData(149.99)]
+    [InlineData(150.01)]
+    public void Given_captured_amount_differs_from_the_price_When_MarkFunded_Then_refused(decimal amount)
+    {
+        var contract = Hired();
+
+        contract.MarkFunded(EscrowId, contract.Id, true, amount, Now).FirstError
+            .ShouldBe(DomainErrors.JobContract.FundedAmountMismatch);
+        contract.Status.ShouldBe(JobContractStatus.AwaitingPayment);
+    }
+
+    [Fact]
+    public void Given_cancelled_hire_When_MarkFunded_Then_refused()
+    {
+        var contract = Hired();
+        contract.CancelHire(false, PaymentDue);
+
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, PaymentDue).FirstError
+            .ShouldBe(DomainErrors.JobContract.NotAwaitingPayment);
+    }
+
+    [Fact]
+    public void Given_funded_contract_When_CancelHire_Then_nothing_happens()
+    {
+        var contract = Hired();
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, Now);
+        contract.ClearDomainEvents();
+
+        contract.CancelHire(escrowFunded: false, PaymentDue.AddHours(1)).IsError.ShouldBeFalse();
+
+        contract.Status.ShouldBe(JobContractStatus.Funded);
+        contract.DomainEvents.ShouldBeEmpty();
+    }
 }

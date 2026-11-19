@@ -5,11 +5,17 @@ namespace TaskMarket.Domain.Execution;
 
 public enum JobContractStatus
 {
-    /// <summary>Created by HireContractor; the customer is asked to pay. Stays here once funded until work starts (D-079).</summary>
+    /// <summary>Created by HireContractor; the customer is asked to pay.</summary>
     AwaitingPayment = 1,
 
     /// <summary>2.3 CancelHire: escrow was not funded within the payment window. Terminal.</summary>
     HireCancelled = 2,
+
+    /// <summary>
+    /// MarkContractFunded, sent only by the policy on EscrowFunded (D-079). A copy for workflow decisions such as StartWork;
+    /// the source of truth for money stays EscrowPayment (D-089).
+    /// </summary>
+    Funded = 3,
 }
 
 /// <summary>Where the agreement came from.</summary>
@@ -38,8 +44,16 @@ public sealed record HireCancelled(
     Guid ContractorProfileId,
     Guid ContractorAccountId) : DomainEvent;
 
+/// <summary>MarkContractFunded (D-079): the contract's own copy of "escrow funded", checked against the escrow.</summary>
+public sealed record ContractMarkedFunded(
+    Guid JobContractId,
+    Guid TaskId,
+    Guid EscrowPaymentId,
+    decimal Amount) : DomainEvent;
+
 /// <summary>
-/// Contract after hire (spec section 6). Phase 3a adds the payment window and CancelHire; work, cancel and dispute come later.
+/// Contract after hire (spec section 6). Phase 3a adds the payment window, CancelHire and MarkContractFunded; work, cancel
+/// and dispute come later.
 /// </summary>
 public sealed class JobContract : AggregateRoot<Guid>
 {
@@ -61,6 +75,9 @@ public sealed class JobContract : AggregateRoot<Guid>
     public DateTime PaymentDueAtUtc { get; private set; }
 
     public DateTime? HireCancelledAtUtc { get; private set; }
+
+    /// <summary>When MarkContractFunded ran (D-079).</summary>
+    public DateTime? FundedAtUtc { get; private set; }
 
     /// <summary>Active until it is cancelled or finished (finishing comes in later phases).</summary>
     public bool IsActive => Status != JobContractStatus.HireCancelled;
@@ -130,6 +147,46 @@ public sealed class JobContract : AggregateRoot<Guid>
         {
             OccurredOnUtc = nowUtc,
         });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// System MarkContractFunded -> ContractMarkedFunded (sent only by the policy on EscrowFunded, D-079). The escrow is the
+    /// source of truth (D-089), so the copy is refused unless that escrow belongs to this contract, is funded, and holds
+    /// exactly the contract price. Allowed after the payment window, because a capture may be confirmed late (D-073).
+    /// Already funded: does nothing.
+    /// </summary>
+    public ErrorOr<Success> MarkFunded(
+        Guid escrowPaymentId, Guid escrowJobContractId, bool escrowIsFunded, decimal escrowAmount, DateTime nowUtc)
+    {
+        if (Status == JobContractStatus.Funded)
+        {
+            return Result.Success;
+        }
+
+        if (Status != JobContractStatus.AwaitingPayment)
+        {
+            return DomainErrors.JobContract.NotAwaitingPayment;
+        }
+
+        if (escrowJobContractId != Id)
+        {
+            return DomainErrors.JobContract.EscrowOfAnotherContract;
+        }
+
+        if (!escrowIsFunded)
+        {
+            return DomainErrors.JobContract.EscrowNotFunded;
+        }
+
+        if (escrowAmount != Price)
+        {
+            return DomainErrors.JobContract.FundedAmountMismatch;
+        }
+
+        Status = JobContractStatus.Funded;
+        FundedAtUtc = nowUtc;
+        AddDomainEvent(new ContractMarkedFunded(Id, TaskId, escrowPaymentId, escrowAmount) { OccurredOnUtc = nowUtc });
         return Result.Success;
     }
 }

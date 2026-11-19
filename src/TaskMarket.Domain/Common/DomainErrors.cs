@@ -247,6 +247,15 @@ public static class DomainErrors
 
         public static readonly Error PaymentWindowClosed =
             Error.Conflict("JobContract.PaymentWindowClosed", "The payment window for this contract has ended.");
+
+        public static readonly Error EscrowOfAnotherContract =
+            Error.Conflict("JobContract.EscrowOfAnotherContract", "The escrow payment belongs to another contract.");
+
+        public static readonly Error EscrowNotFunded =
+            Error.Conflict("JobContract.EscrowNotFunded", "The escrow payment is not funded.");
+
+        public static readonly Error FundedAmountMismatch =
+            Error.Conflict("JobContract.FundedAmountMismatch", "The amount held in escrow does not equal the contract price.");
     }
 
     public static class EscrowPayment
@@ -268,5 +277,12 @@ public static class DomainErrors
 
         public static readonly Error GatewayUnavailable =
             Error.Failure("EscrowPayment.GatewayUnavailable", "The payment provider did not give a result. Try again.");
+
+        public static readonly Error PaymentUnderReview =
+            Error.Conflict("EscrowPayment.PaymentUnderReview",
+                "We could not confirm your last payment, and our team is checking it. Please do not pay again.");
+
+        public static readonly Error Closed =
+            Error.Conflict("EscrowPayment.Closed", "This payment is closed because the hire was cancelled.");
     }
 }

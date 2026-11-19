@@ -262,4 +262,208 @@ public class EscrowPaymentTests
         payment.Status.ShouldBe(EscrowPaymentStatus.Funded);
         payment.GatewayCaptureReference.ShouldBe("capture-1");
     }
+
+    // ---- D-073 (owner review): unknown capture outcomes, at most PaymentMaxRetries automatic retries
+
+    private const int MaxRetries = 3;
+
+    [Fact]
+    public void Given_capturing_When_outcome_unknown_up_to_the_limit_Then_retry_with_the_same_key()
+    {
+        var payment = Capturing();
+        var key = payment.CaptureIdempotencyKey();
+
+        for (var retry = 1; retry <= MaxRetries; retry++)
+        {
+            payment.RecordCaptureOutcomeUnknown(1, MaxRetries, Later).ShouldBe(GatewayRetryDecision.Retry);
+            payment.GatewayRetryCount.ShouldBe(retry);
+            payment.BeginCapture(1, Later).IsError.ShouldBeFalse(); // the retry resumes the same capture
+            payment.CaptureIdempotencyKey().ShouldBe(key);
+        }
+
+        payment.Status.ShouldBe(EscrowPaymentStatus.Capturing);
+        payment.NeedsAdmin.ShouldBeFalse();
+        payment.DomainEvents.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Given_capturing_When_outcome_still_unknown_after_the_limit_Then_EscrowFundingFailed_needing_Admin()
+    {
+        var payment = Capturing();
+        for (var retry = 1; retry <= MaxRetries; retry++)
+        {
+            payment.RecordCaptureOutcomeUnknown(1, MaxRetries, Later);
+        }
+
+        payment.RecordCaptureOutcomeUnknown(1, MaxRetries, Later).ShouldBe(GatewayRetryDecision.GaveUp);
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<EscrowFundingFailed>();
+        evt.OutcomeUnknown.ShouldBeTrue();
+        evt.FailureCode.ShouldBe(EscrowPayment.CaptureOutcomeUnknownCode);
+        evt.AuthorizationAttempt.ShouldBe(1);
+        payment.Status.ShouldBe(EscrowPaymentStatus.FundingFailed);
+        payment.NeedsAdmin.ShouldBeTrue();
+        payment.LastFailureCode.ShouldBe(EscrowPayment.CaptureOutcomeUnknownCode);
+    }
+
+    [Fact]
+    public void Given_zero_retries_allowed_When_outcome_unknown_Then_gives_up_at_once()
+    {
+        var payment = Capturing();
+
+        payment.RecordCaptureOutcomeUnknown(1, 0, Later).ShouldBe(GatewayRetryDecision.GaveUp);
+
+        payment.Status.ShouldBe(EscrowPaymentStatus.FundingFailed);
+    }
+
+    [Fact]
+    public void Given_settled_capture_When_outcome_unknown_arrives_Then_NotInProgress()
+    {
+        Funded().RecordCaptureOutcomeUnknown(1, MaxRetries, Later).ShouldBe(GatewayRetryDecision.NotInProgress);
+        Capturing().RecordCaptureOutcomeUnknown(2, MaxRetries, Later).ShouldBe(GatewayRetryDecision.NotInProgress);
+    }
+
+    // The money may have moved, so a new attempt (new key) could charge twice: refused until an Admin checks.
+    [Fact]
+    public void Given_capture_outcome_unknown_after_the_limit_When_customer_authorizes_again_Then_PaymentUnderReview()
+    {
+        var payment = Capturing();
+        payment.RecordCaptureOutcomeUnknown(1, 0, Later);
+
+        payment.BeginAuthorization(Later).FirstError.ShouldBe(DomainErrors.EscrowPayment.PaymentUnderReview);
+        payment.AuthorizationAttempt.ShouldBe(1);
+    }
+
+    [Fact]
+    public void Given_a_new_capture_When_it_begins_Then_the_retry_count_starts_again()
+    {
+        var payment = Capturing();
+        payment.RecordCaptureOutcomeUnknown(1, MaxRetries, Later);
+        payment.RecordCaptureDeclined(1, "insufficient_funds", Later);
+        payment.BeginAuthorization(Later);
+        payment.RecordAuthorizationSucceeded(2, "auth-2", Later);
+
+        payment.BeginCapture(2, Later);
+
+        payment.GatewayRetryCount.ShouldBe(0);
+    }
+
+    // ---- D-083 (owner review): VoidAuthorization after HireCancelled
+
+    [Fact]
+    public void Given_authorized_When_BeginVoid_Then_Voiding_with_a_void_key_and_no_event()
+    {
+        var payment = Authorized();
+
+        payment.BeginVoid(Later).ShouldBeTrue();
+
+        payment.Status.ShouldBe(EscrowPaymentStatus.Voiding);
+        payment.VoidIdempotencyKey().ShouldBe($"{payment.Id}:void-1");
+        payment.DomainEvents.ShouldBeEmpty();
+        payment.BeginVoid(Later).ShouldBeTrue(); // an unknown void outcome is resumed
+    }
+
+    [Fact]
+    public void Given_definitely_declined_capture_When_BeginVoid_Then_the_hold_is_voided()
+    {
+        FundingFailed().BeginVoid(Later).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Given_voiding_When_gateway_voids_Then_AuthorizationVoided()
+    {
+        var payment = Authorized();
+        payment.BeginVoid(Now);
+
+        payment.RecordVoidSucceeded("void-1", Later);
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<AuthorizationVoided>();
+        evt.EscrowPaymentId.ShouldBe(payment.Id);
+        evt.JobContractId.ShouldBe(ContractId);
+        evt.AuthorizationAttempt.ShouldBe(1);
+        payment.Status.ShouldBe(EscrowPaymentStatus.Voided);
+        payment.GatewayVoidReference.ShouldBe("void-1");
+        payment.VoidedAtUtc.ShouldBe(Later);
+
+        payment.ClearDomainEvents();
+        payment.RecordVoidSucceeded("again", Later);
+        payment.RecordVoidDeclined("late", Later);
+        payment.DomainEvents.ShouldBeEmpty();
+        payment.BeginVoid(Later).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Given_voiding_When_gateway_declines_Then_AuthorizationVoidFailed_needing_Admin()
+    {
+        var payment = Authorized();
+        payment.BeginVoid(Now);
+
+        payment.RecordVoidDeclined("void_refused", Later);
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<AuthorizationVoidFailed>();
+        evt.FailureCode.ShouldBe("void_refused");
+        evt.OutcomeUnknown.ShouldBeFalse();
+        payment.Status.ShouldBe(EscrowPaymentStatus.VoidFailed);
+        payment.NeedsAdmin.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Given_voiding_When_outcome_stays_unknown_past_the_limit_Then_AuthorizationVoidFailed()
+    {
+        var payment = Authorized();
+        payment.BeginVoid(Now);
+
+        payment.RecordVoidOutcomeUnknown(1, Later).ShouldBe(GatewayRetryDecision.Retry);
+        payment.RecordVoidOutcomeUnknown(1, Later).ShouldBe(GatewayRetryDecision.GaveUp);
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<AuthorizationVoidFailed>();
+        evt.OutcomeUnknown.ShouldBeTrue();
+        evt.FailureCode.ShouldBe(EscrowPayment.VoidOutcomeUnknownCode);
+        payment.RecordVoidOutcomeUnknown(1, Later).ShouldBe(GatewayRetryDecision.NotInProgress);
+    }
+
+    // No reference exists for an authorization whose outcome is unknown, so the Admin is alerted instead.
+    [Fact]
+    public void Given_authorization_with_unknown_outcome_When_BeginVoid_Then_AuthorizationVoidFailed_at_once()
+    {
+        var payment = Authorizing();
+
+        payment.BeginVoid(Later).ShouldBeFalse();
+
+        var evt = payment.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<AuthorizationVoidFailed>();
+        evt.FailureCode.ShouldBe(EscrowPayment.AuthorizationOutcomeUnknownCode);
+        evt.OutcomeUnknown.ShouldBeTrue();
+        payment.Status.ShouldBe(EscrowPaymentStatus.VoidFailed);
+        payment.NeedsAdmin.ShouldBeTrue();
+    }
+
+    [Fact]
+    public void Given_nothing_to_release_When_BeginVoid_Then_nothing_happens()
+    {
+        var declined = Authorizing();
+        declined.RecordAuthorizationDeclined(1, "card_declined", Now);
+        declined.ClearDomainEvents();
+
+        var unknownCapture = Capturing();
+        unknownCapture.RecordCaptureOutcomeUnknown(1, 0, Now);
+        unknownCapture.ClearDomainEvents();
+
+        foreach (var payment in new[] { declined, Capturing(), Funded(), unknownCapture })
+        {
+            var status = payment.Status;
+            payment.BeginVoid(Later).ShouldBeFalse();
+            payment.Status.ShouldBe(status);
+            payment.DomainEvents.ShouldBeEmpty();
+        }
+    }
+
+    [Fact]
+    public void Given_voided_When_customer_authorizes_again_Then_Closed()
+    {
+        var payment = Authorized();
+        payment.BeginVoid(Now);
+        payment.RecordVoidSucceeded("void-1", Now);
+
+        payment.BeginAuthorization(Later).FirstError.ShouldBe(DomainErrors.EscrowPayment.Closed);
+    }
 }
