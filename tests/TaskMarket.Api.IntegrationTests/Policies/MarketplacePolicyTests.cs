@@ -262,6 +262,22 @@ public class MarketplacePolicyTests
         sender.Sent.ShouldBe([new CancelHire(contractId), new CancelHire(contractId)]);
     }
 
+    // D-094: only a failure found later by the background check needs the hire checked again.
+    [Fact]
+    public async Task PaymentAuthorizationFailed_sends_CancelHire_only_when_confirmed_later()
+    {
+        var sender = new RecordingSender();
+        var contractId = Guid.NewGuid();
+        var policy = new RecheckHireAfterPaymentChangePolicy(sender);
+
+        await policy.Handle(new PaymentAuthorizationFailed(Guid.NewGuid(), contractId, CustomerId, 1, "declined"), CancellationToken.None);
+        sender.Sent.ShouldBeEmpty();
+
+        await policy.Handle(new PaymentAuthorizationFailed(Guid.NewGuid(), contractId, CustomerId, 1, "fake_not_found", ConfirmedLater: true),
+            CancellationToken.None);
+        sender.Sent.ShouldHaveSingleItem().ShouldBe(new CancelHire(contractId));
+    }
+
     [Fact]
     public async Task RecheckHireAfterPaymentChangePolicy_throws_when_the_command_fails_so_the_outbox_retries()
     {

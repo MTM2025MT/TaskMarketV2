@@ -1,12 +1,14 @@
 using ErrorOr;
 using Hangfire;
 using Mediator;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Common.Events;
+using TaskMarket.Application.Common.Options;
 using TaskMarket.Application.Finance.Abstractions;
 using TaskMarket.Application.Finance.Commands;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace TaskMarket.Infrastructure.Jobs;
 
@@ -31,10 +33,15 @@ public sealed class PaymentReconciliationJob(ISender sender)
 }
 
 /// <summary>
-/// Hourly recurring job (D-093): asks the gateway about every capture waiting for confirmation (D-086). Each payment is
-/// checked in its own scope, so one failure does not stop the others. Returns how many payments were checked.
+/// Hourly recurring job (D-093): asks the gateway about every capture (D-086) and authorization (D-094) waiting for
+/// confirmation. An authorization still in flight after Payments:Reconciliation:GracePeriod counts as unanswered. Each
+/// payment is checked in its own scope, so one failure does not stop the others. Returns how many payments were checked.
 /// </summary>
-public sealed class PaymentConfirmationJob(IServiceScopeFactory scopes, ILogger<PaymentConfirmationJob> logger)
+public sealed class PaymentConfirmationJob(
+    IServiceScopeFactory scopes,
+    IClock clock,
+    IOptions<PaymentReconciliationOptions> reconciliation,
+    ILogger<PaymentConfirmationJob> logger)
 {
     public const string RecurringJobId = "payment-confirmation";
 
@@ -42,32 +49,34 @@ public sealed class PaymentConfirmationJob(IServiceScopeFactory scopes, ILogger<
     [AutomaticRetry(Attempts = 0)] // the next hourly run is the retry
     public async Task<int> RunAsync(CancellationToken cancellationToken)
     {
-        IReadOnlyList<Guid> ids;
+        IReadOnlyList<PendingPaymentConfirmation> pending;
         using (var scope = scopes.CreateScope())
         {
-            ids = await scope.ServiceProvider.GetRequiredService<IEscrowPaymentRepository>()
-                .GetIdsAwaitingConfirmationAsync(cancellationToken);
+            pending = await scope.ServiceProvider.GetRequiredService<IEscrowPaymentRepository>()
+                .GetAwaitingConfirmationAsync(clock.UtcNow - reconciliation.Value.GracePeriod, cancellationToken);
         }
 
-        foreach (var id in ids)
+        foreach (var item in pending)
         {
             try
             {
                 using var scope = scopes.CreateScope();
-                var result = await scope.ServiceProvider.GetRequiredService<ISender>()
-                    .Send(new ConfirmEscrowCapture(id), cancellationToken);
+                var sender = scope.ServiceProvider.GetRequiredService<ISender>();
+                var result = item.IsCapture
+                    ? await sender.Send(new ConfirmEscrowCapture(item.EscrowPaymentId), cancellationToken)
+                    : await sender.Send(new ConfirmEscrowAuthorization(item.EscrowPaymentId), cancellationToken);
                 if (result.IsError)
                 {
-                    logger.LogWarning("ConfirmEscrowCapture for {EscrowPaymentId} returned {Code}", id, result.FirstError.Code);
+                    logger.LogWarning("Payment confirmation for {EscrowPaymentId} returned {Code}", item.EscrowPaymentId, result.FirstError.Code);
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                logger.LogError(ex, "ConfirmEscrowCapture failed for escrow payment {EscrowPaymentId}", id);
+                logger.LogError(ex, "Payment confirmation failed for escrow payment {EscrowPaymentId}", item.EscrowPaymentId);
             }
         }
 
-        return ids.Count;
+        return pending.Count;
     }
 }
 

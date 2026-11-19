@@ -136,21 +136,30 @@ public sealed partial class PaymentFlowTests(TaskMarketApiFactory factory) : IDi
             [$"{funded.Id}:authorize-1", $"{funded.Id}:authorize-2", $"{funded.Id}:capture-2"]);
     }
 
+    // D-094: the retry asks the gateway about the unanswered key first; it was never carried out, so attempt 2 starts.
     [Fact]
-    public async Task Unknown_authorization_outcome_returns_503_and_a_retry_repeats_the_same_key()
+    public async Task Unknown_authorization_outcome_returns_503_and_the_retry_checks_its_status_first()
     {
         var hire = await HireByDirectOfferAsync();
         UseGateway(authorize: FakePaymentOutcome.Unavailable);
 
         await ShouldBeProblemAsync(await AuthorizeAsync(hire), HttpStatusCode.ServiceUnavailable, "EscrowPayment.GatewayUnavailable");
-        (await PaymentAsync(hire)).Status.ShouldBe(EscrowPaymentStatus.Authorizing);
+        var unconfirmed = await PaymentAsync(hire);
+        unconfirmed.Status.ShouldBe(EscrowPaymentStatus.Authorizing);
+        unconfirmed.IsAuthorizationUnconfirmed.ShouldBeTrue();
 
         UseGateway();
         (await AuthorizeAsync(hire)).StatusCode.ShouldBe(HttpStatusCode.OK);
 
         var payment = await PaymentAsync(hire);
-        payment.AuthorizationAttempt.ShouldBe(1);
-        GatewayCalls(payment).Select(c => c.IdempotencyKey).ShouldBe([$"{payment.Id}:authorize-1", $"{payment.Id}:authorize-1"]);
+        payment.AuthorizationAttempt.ShouldBe(2);
+        payment.Status.ShouldBe(EscrowPaymentStatus.Authorized);
+        GatewayCalls(payment).Select(c => (c.Operation, c.IdempotencyKey)).ShouldBe(
+        [
+            (FakePaymentGateway.AuthorizeOperation, $"{payment.Id}:authorize-1"),
+            (FakePaymentGateway.StatusOperation, $"{payment.Id}:authorize-1"),
+            (FakePaymentGateway.AuthorizeOperation, $"{payment.Id}:authorize-2"),
+        ]);
     }
 
     [Fact]
