@@ -25,7 +25,7 @@ namespace TaskMarket.Api.IntegrationTests.Finance;
 /// the "state moved on" cases, and running System commands twice (spec section 16).
 /// </summary>
 [Collection(ApiCollection.Name)]
-public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
+public sealed partial class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
 {
     private const int Plumbing = 1;
     private const decimal Price = 100m;
@@ -37,6 +37,7 @@ public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
     {
         factory.Clock.Reset();
         UseGateway();
+        factory.TestGateway.VoidOutcome = null;
     }
 
     // ---- Phase 3a "done": hire -> authorize -> P11 capture -> funded, and the P10 timer then does nothing
@@ -67,11 +68,17 @@ public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
         (await CountEventsAsync(nameof(PaymentMethodAuthorized), payment.Id)).ShouldBe(1);
         (await CountEventsAsync(nameof(EscrowFunded), payment.Id)).ShouldBe(1);
 
+        // D-079: the policy on EscrowFunded gives the contract its own Funded status.
+        var contract = await ContractAsync(hire);
+        contract.Status.ShouldBe(JobContractStatus.Funded);
+        contract.FundedAtUtc.ShouldNotBeNull();
+        (await CountEventsAsync(nameof(ContractMarkedFunded), hire.ContractId)).ShouldBe(1);
+
         factory.Clock.Advance(PastPaymentWindow);
         await factory.RunDueJobsAsync(); // P10 fires: the state has moved on
         await factory.DrainOutboxAsync();
 
-        (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.AwaitingPayment);
+        (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.Funded);
         (await TaskAsync(hire)).Status.ShouldBe(TaskItemStatus.Assigned);
         (await CountEventsAsync(nameof(HireCancelled), hire.ContractId)).ShouldBe(0);
     }
@@ -154,8 +161,8 @@ public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
 
         await ShouldBeProblemAsync(await AuthorizeAsync(hire), HttpStatusCode.Conflict, "EscrowPayment.AlreadyAuthorized");
 
-        await factory.DrainOutboxAsync();
-        await ShouldBeProblemAsync(await AuthorizeAsync(hire), HttpStatusCode.Conflict, "EscrowPayment.AlreadyAuthorized");
+        await factory.DrainOutboxAsync(); // funded, and the contract is marked Funded
+        await ShouldBeProblemAsync(await AuthorizeAsync(hire), HttpStatusCode.Conflict, "JobContract.NotAwaitingPayment");
     }
 
     [Fact]
@@ -264,7 +271,7 @@ public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
         payment.Status.ShouldBe(EscrowPaymentStatus.Funded);
         GatewayCalls(payment).Where(c => c.Operation == FakePaymentGateway.CaptureOperation)
             .Select(c => c.IdempotencyKey).Distinct().ShouldBe([$"{payment.Id}:capture-1"]);
-        (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.AwaitingPayment);
+        (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.Funded); // confirmed after the window (D-079)
         (await CountEventsAsync(nameof(HireCancelled), hire.ContractId)).ShouldBe(0);
     }
 
@@ -285,7 +292,9 @@ public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
         await factory.RunDueJobsAsync();
         await factory.DrainOutboxAsync();
 
-        (await PaymentAsync(hire)).Status.ShouldBe(EscrowPaymentStatus.FundingFailed);
+        var payment = await PaymentAsync(hire);
+        payment.Status.ShouldBe(EscrowPaymentStatus.Voided); // definite decline, so the hold is released (D-083)
+        payment.NeedsAdmin.ShouldBeFalse();
         (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.HireCancelled);
         (await TaskAsync(hire)).Status.ShouldBe(TaskItemStatus.Draft);
     }
@@ -357,10 +366,10 @@ public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
 
         factory.Clock.Advance(PastPaymentWindow);
         (await SendAsync(new CancelHire(hire.ContractId))).IsError.ShouldBeFalse();
-        await factory.DrainOutboxAsync(); // P11 runs now
+        await factory.DrainOutboxAsync(); // P11 runs now, then VoidAuthorization
 
         var payment = await PaymentAsync(hire);
-        payment.Status.ShouldBe(EscrowPaymentStatus.Authorized);
+        payment.Status.ShouldBe(EscrowPaymentStatus.Voided);
         GatewayCalls(payment).ShouldNotContain(c => c.Operation == FakePaymentGateway.CaptureOperation);
         (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.HireCancelled);
     }
@@ -474,6 +483,8 @@ public sealed class PaymentFlowTests(TaskMarketApiFactory factory) : IDisposable
         await factory.DrainOutboxAsync();
 
         var funded = (await hire.Contractor.GetFromJsonAsync<JobContractDto>(path))!;
+        funded.Status.ShouldBe(nameof(JobContractStatus.Funded));
+        funded.FundedAtUtc.ShouldNotBeNull();
         funded.Escrow!.Status.ShouldBe(nameof(EscrowPaymentStatus.Funded));
         funded.Escrow.FundedAtUtc.ShouldNotBeNull();
         factory.Emails.SentTo(await EmailOfAsync(hire.ContractorId)).ShouldContain(m => m.Subject == "TaskMarket: The job is funded");

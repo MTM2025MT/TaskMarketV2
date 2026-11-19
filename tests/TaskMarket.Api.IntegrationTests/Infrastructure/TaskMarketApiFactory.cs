@@ -50,6 +50,9 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
 
     public FakePaymentGateway PaymentGateway => Services.GetRequiredService<FakePaymentGateway>();
 
+    /// <summary>The IPaymentGateway the app uses: the fake, with a test override for void failures.</summary>
+    public TestPaymentGateway TestGateway => Services.GetRequiredService<TestPaymentGateway>();
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
@@ -70,6 +73,9 @@ public sealed class TaskMarketApiFactory : WebApplicationFactory<Program>, IAsyn
             services.AddSingleton<IJobScheduler>(Jobs);
             services.RemoveAll<IOptionsMonitor<FakePaymentGatewayOptions>>();
             services.AddSingleton<IOptionsMonitor<FakePaymentGatewayOptions>>(PaymentOptions);
+            services.RemoveAll<IPaymentGateway>();
+            services.AddSingleton<TestPaymentGateway>();
+            services.AddSingleton<IPaymentGateway>(sp => sp.GetRequiredService<TestPaymentGateway>());
         });
     }
 

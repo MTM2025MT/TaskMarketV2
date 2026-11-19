@@ -238,6 +238,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("CustomerAccountId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("FundedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime?>("HireCancelledAtUtc")
                         .HasColumnType("datetime2");
 
@@ -326,12 +329,22 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<int>("GatewayRetryCount")
+                        .HasColumnType("int");
+
+                    b.Property<string>("GatewayVoidReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
                     b.Property<Guid>("JobContractId")
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("LastFailureCode")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("NeedsAdmin")
+                        .HasColumnType("bit");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
@@ -344,6 +357,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(30)");
 
                     b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("VoidedAtUtc")
                         .HasColumnType("datetime2");
 
                     b.HasKey("Id");

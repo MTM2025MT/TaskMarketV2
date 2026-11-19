@@ -4,6 +4,7 @@ using Mediator;
 using Microsoft.Extensions.Logging;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Common.Events;
+using TaskMarket.Application.Finance.Commands;
 
 namespace TaskMarket.Infrastructure.Jobs;
 
@@ -15,6 +16,16 @@ public sealed class OutboxProcessorJob(OutboxProcessor processor)
     [DisableConcurrentExecution(timeoutInSeconds: 120)]
     [AutomaticRetry(Attempts = 0)] // the processor retries individual messages itself
     public Task RunAsync(CancellationToken cancellationToken) => processor.ProcessAllAsync(cancellationToken);
+}
+
+/// <summary>Daily recurring job: contracts and their escrow must agree (D-087). Mismatches are emailed to the Admins.</summary>
+public sealed class PaymentReconciliationJob(ISender sender)
+{
+    public const string RecurringJobId = "payment-reconciliation";
+
+    [DisableConcurrentExecution(timeoutInSeconds: 600)]
+    public async Task RunAsync(CancellationToken cancellationToken) =>
+        await sender.Send(new ReconcileEscrowFunding(), cancellationToken);
 }
 
 /// <summary>Hangfire job that sends a scheduled System command (time-based policies).</summary>

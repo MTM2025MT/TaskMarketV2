@@ -76,6 +76,43 @@ public class FakePaymentGatewayTests
         retried.Outcome.ShouldBe(PaymentGatewayOutcome.Succeeded);
     }
 
+    // D-090: the provider charged, but the answer was lost on the way back.
+    [Fact]
+    public async Task A_lost_response_is_applied_once_and_the_retry_with_the_same_key_gets_the_success()
+    {
+        _options.CurrentValue = new FakePaymentGatewayOptions { CaptureOutcome = FakePaymentOutcome.SucceedButResponseLost };
+        var gateway = Gateway();
+
+        var lost = await gateway.CaptureAsync(Capture("p:capture-1"), CancellationToken.None);
+        var retried = await gateway.CaptureAsync(Capture("p:capture-1"), CancellationToken.None);
+        var newKey = await gateway.CaptureAsync(Capture("p:capture-2"), CancellationToken.None);
+
+        lost.ShouldBe(PaymentGatewayResult.Unavailable);
+        retried.Outcome.ShouldBe(PaymentGatewayOutcome.Succeeded);
+        newKey.ShouldBe(PaymentGatewayResult.Unavailable);
+        gateway.Calls.Count.ShouldBe(3);
+        gateway.Applied.Select(c => c.IdempotencyKey).ShouldBe(["p:capture-1", "p:capture-2"]); // a new key charges again
+    }
+
+    // D-083: void is a no-op success in the fake, remembered per key.
+    [Fact]
+    public async Task Void_always_succeeds_once_per_key()
+    {
+        _options.CurrentValue = new FakePaymentGatewayOptions
+        {
+            AuthorizeOutcome = FakePaymentOutcome.Decline,
+            CaptureOutcome = FakePaymentOutcome.Unavailable,
+        };
+        var gateway = Gateway();
+
+        var first = await gateway.VoidAuthorizationAsync(new VoidAuthorizationRequest("p:void-1", "auth-reference"), CancellationToken.None);
+        var again = await gateway.VoidAuthorizationAsync(new VoidAuthorizationRequest("p:void-1", "auth-reference"), CancellationToken.None);
+
+        first.Outcome.ShouldBe(PaymentGatewayOutcome.Succeeded);
+        again.ShouldBe(first);
+        gateway.Applied.ShouldHaveSingleItem().ShouldBe(new FakePaymentCall(FakePaymentGateway.VoidOperation, "p:void-1", 0m));
+    }
+
     // D-082
     [Theory]
     [InlineData("Development")]

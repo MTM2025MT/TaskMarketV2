@@ -83,6 +83,7 @@ public static class DependencyInjection
         services.AddScoped<IJobContractRepository, JobContractRepository>();
         services.AddScoped<IJobContractReadService, JobContractReadService>();
         services.AddScoped<IEscrowPaymentRepository, EscrowPaymentRepository>();
+        services.AddScoped<IEscrowReconciliationReader, EscrowReconciliationReader>();
         services.AddScoped<IChatChannelRepository, ChatChannelRepository>();
         services.AddScoped<IServiceCategoryLookup, ServiceCategoryLookup>();
         services.AddScoped<IContractorMatcher, ContractorMatcher>();
@@ -166,6 +167,7 @@ public static class DependencyInjection
         services.AddScoped<OutboxProcessor>();
         services.AddScoped<OutboxProcessorJob>();
         services.AddScoped<ScheduledCommandJob>();
+        services.AddScoped<PaymentReconciliationJob>();
 
         if (!configuration.GetValue("Hangfire:Enabled", true))
         {
