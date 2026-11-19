@@ -12,9 +12,17 @@ public interface IEscrowPaymentRepository
 
     void Add(EscrowPayment payment);
 
-    /// <summary>Escrow payments whose capture waits for confirmation and that are still checked (no NeedsAdmin, D-086).</summary>
-    Task<IReadOnlyList<Guid>> GetIdsAwaitingConfirmationAsync(CancellationToken cancellationToken);
+    /// <summary>
+    /// Escrow payments the hourly job must ask the gateway about (no NeedsAdmin): captures waiting for confirmation (D-086),
+    /// authorizations that answered "unknown", and authorizations still in flight since before
+    /// <paramref name="authorizationInFlightBeforeUtc"/> (D-094).
+    /// </summary>
+    Task<IReadOnlyList<PendingPaymentConfirmation>> GetAwaitingConfirmationAsync(
+        DateTime authorizationInFlightBeforeUtc, CancellationToken cancellationToken);
 }
+
+/// <param name="IsCapture">True: ConfirmEscrowCapture. False: ConfirmEscrowAuthorization.</param>
+public sealed record PendingPaymentConfirmation(Guid EscrowPaymentId, bool IsCapture);
 
 /// <summary>Read side of the daily reconciliation (D-087), implemented in Infrastructure with no tracking.</summary>
 public interface IEscrowReconciliationReader

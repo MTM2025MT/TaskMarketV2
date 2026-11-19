@@ -17,8 +17,8 @@ namespace TaskMarket.Application.Execution.Commands;
 /// overlap the start of a capture or a confirmation (D-074, D-086).
 /// <list type="bullet">
 /// <item>Capture still being retried after the window: wait PaymentRetryDelay and check again (D-073).</item>
-/// <item>Capture waiting for confirmation: wait until the confirmation deadline (ScheduledDate minus
-/// PaymentConfirmationCutoff); at the deadline cancel with PaymentUnconfirmed, even before the window ends (D-086).</item>
+/// <item>Capture or authorization waiting for confirmation: wait until the confirmation deadline (ScheduledDate minus
+/// PaymentConfirmationCutoff); at the deadline cancel with PaymentUnconfirmed, even before the window ends (D-086, D-094).</item>
 /// <item>Otherwise: the normal P10 rule (cancel after the window unless funded).</item>
 /// </list>
 /// Cancelling is a money decision, so it reads the escrow, the source of truth (D-089), not the contract's Funded copy.
@@ -56,7 +56,7 @@ public sealed class CancelHireHandler(
         }
 
         ErrorOr<Success> result;
-        if (payment?.Status == EscrowPaymentStatus.AwaitingConfirmation && awaitingPayment)
+        if (payment?.IsAwaitingConfirmation == true && awaitingPayment)
         {
             var deadline = contract.ConfirmationDeadline(options.Value.PaymentConfirmationCutoff);
             if (now < deadline)
