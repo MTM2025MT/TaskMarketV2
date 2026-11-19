@@ -222,6 +222,63 @@ public class JobContractTests
             .ShouldBe(DomainErrors.JobContract.NotAwaitingPayment);
     }
 
+    // ---- D-086: cancellation at the confirmation deadline when the payment could not be confirmed
+
+    private static readonly TimeSpan Cutoff = TimeSpan.FromHours(6);
+
+    [Fact]
+    public void Confirmation_deadline_is_the_scheduled_date_minus_the_cutoff()
+    {
+        var contract = Hired();
+
+        contract.ConfirmationDeadline(Cutoff).ShouldBe(Now.AddDays(7) - Cutoff);
+    }
+
+    [Fact]
+    public void Given_deadline_reached_When_CancelHireForUnconfirmedPayment_Then_HireCancelled_with_PaymentUnconfirmed()
+    {
+        var contract = Hired();
+        var deadline = contract.ConfirmationDeadline(Cutoff);
+
+        contract.CancelHireForUnconfirmedPayment(deadline, deadline).IsError.ShouldBeFalse();
+
+        var evt = contract.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<HireCancelled>();
+        evt.PaymentUnconfirmed.ShouldBeTrue();
+        contract.Status.ShouldBe(JobContractStatus.HireCancelled);
+        contract.HireCancelledAtUtc.ShouldBe(deadline);
+    }
+
+    // A job very soon after the hire: the deadline comes before the end of the payment window, and still cancels.
+    [Fact]
+    public void Given_deadline_before_the_payment_window_ends_When_CancelHireForUnconfirmedPayment_Then_HireCancelled()
+    {
+        var contract = JobContract.Hire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), 150m, Now.AddHours(10),
+            HireSource.DirectOffer, Guid.NewGuid(), PaymentWindow, Now).Value;
+        var deadline = contract.ConfirmationDeadline(Cutoff);
+        deadline.ShouldBeLessThan(contract.PaymentDueAtUtc);
+
+        contract.CancelHireForUnconfirmedPayment(deadline, deadline);
+
+        contract.Status.ShouldBe(JobContractStatus.HireCancelled);
+    }
+
+    [Fact]
+    public void Given_deadline_not_reached_or_state_moved_on_When_CancelHireForUnconfirmedPayment_Then_nothing_happens()
+    {
+        var early = Hired();
+        var deadline = early.ConfirmationDeadline(Cutoff);
+        early.CancelHireForUnconfirmedPayment(deadline, deadline.AddTicks(-1));
+        early.Status.ShouldBe(JobContractStatus.AwaitingPayment);
+        early.DomainEvents.ShouldBeEmpty();
+
+        var funded = Hired();
+        funded.MarkFunded(EscrowId, funded.Id, true, 150m, Now);
+        funded.ClearDomainEvents();
+        funded.CancelHireForUnconfirmedPayment(deadline, deadline.AddDays(1));
+        funded.Status.ShouldBe(JobContractStatus.Funded);
+        funded.DomainEvents.ShouldBeEmpty();
+    }
+
     [Fact]
     public void Given_funded_contract_When_CancelHire_Then_nothing_happens()
     {

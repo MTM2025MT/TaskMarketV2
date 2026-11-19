@@ -18,8 +18,8 @@ public enum EscrowPaymentStatus
     Capturing = 4,
 
     /// <summary>
-    /// The capture failed. After a definite decline the customer can authorize again within the payment window (D-072).
-    /// After PaymentMaxRetries unknown outcomes <see cref="EscrowPayment.NeedsAdmin"/> is set instead (D-073).
+    /// The capture definitely failed (declined, or confirmed as failed, D-086). The customer can authorize again within the
+    /// payment window (D-072), after the previous hold is voided (D-083).
     /// </summary>
     FundingFailed = 5,
 
@@ -34,6 +34,21 @@ public enum EscrowPaymentStatus
 
     /// <summary>AuthorizationVoidFailed: the hold could not be released; an Admin follows up. Terminal.</summary>
     VoidFailed = 9,
+
+    /// <summary>
+    /// The capture never answered within PaymentMaxRetries (D-073). The gateway is asked for the result every hour, for
+    /// up to PaymentConfirmationMaxDuration (D-086). No new payment attempt meanwhile: the money may already be taken.
+    /// </summary>
+    AwaitingConfirmation = 10,
+
+    /// <summary>The capture was confirmed after the hire was cancelled; the money is being returned (D-091).</summary>
+    Refunding = 11,
+
+    /// <summary>EscrowRefunded (row 2.8): the whole amount went back to the customer. Terminal.</summary>
+    Refunded = 12,
+
+    /// <summary>EscrowRefundFailed: the refund was declined or never answered; an Admin follows up. Terminal.</summary>
+    RefundFailed = 13,
 }
 
 /// <summary>What a gateway call with an unknown outcome leads to (D-073).</summary>
@@ -42,7 +57,10 @@ public enum GatewayRetryDecision
     /// <summary>Repeat the same call, with the same idempotency key, after PaymentRetryDelay.</summary>
     Retry = 1,
 
-    /// <summary>PaymentMaxRetries reached: the call is recorded as failed and an Admin is alerted.</summary>
+    /// <summary>
+    /// PaymentMaxRetries reached. A capture then waits for confirmation (D-086); a void or refund is recorded as failed and
+    /// an Admin is alerted.
+    /// </summary>
     GaveUp = 2,
 
     /// <summary>The call was already settled by another run; nothing to do.</summary>
@@ -51,14 +69,14 @@ public enum GatewayRetryDecision
 
 /// <summary>
 /// Escrow for one JobContract (spec section 6) and the only source of truth for money (D-089). Phase 3a covers rows 2.1
-/// and 2.2 and the void of D-083; freeze, refund, release and split come in later phases. Every gateway call is first
-/// recorded here (Authorizing / Capturing / Voiding), so a call whose outcome is unknown is repeated with the same
-/// idempotency key and can never be mistaken for "no money moved".
+/// and 2.2, the void of D-083, and the confirmation and refund of D-086 and D-091; freeze, release and split come later.
+/// Every gateway call is first recorded here (Authorizing / Capturing / Voiding / Refunding), so a call whose outcome is
+/// unknown is repeated with the same idempotency key and can never be mistaken for "no money moved".
 /// </summary>
 public sealed class EscrowPayment : AggregateRoot<Guid>
 {
-    public const string CaptureOutcomeUnknownCode = "capture_outcome_unknown";
     public const string VoidOutcomeUnknownCode = "void_outcome_unknown";
+    public const string RefundOutcomeUnknownCode = "refund_outcome_unknown";
     public const string AuthorizationOutcomeUnknownCode = "authorization_outcome_unknown";
 
     public Guid JobContractId { get; private set; }
@@ -72,25 +90,30 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     /// <summary>Starts at 1 and grows only when a new authorization follows a definite failure (D-071).</summary>
     public int AuthorizationAttempt { get; private set; }
 
-    /// <summary>Automatic retries of the current capture or void after unknown outcomes (D-073). Reset when a new call starts.</summary>
+    /// <summary>Automatic retries of the current capture, void or refund after unknown outcomes (D-073). Reset per call.</summary>
     public int GatewayRetryCount { get; private set; }
 
     /// <summary>
-    /// Set when the money may have moved but nobody knows (capture never answered) or a hold could not be released.
-    /// An Admin must check it with the provider; no new payment attempt and no void are started meanwhile (D-073, D-083).
+    /// Set when only a person can settle the payment: a void or refund failed, or a capture stayed unconfirmed for
+    /// PaymentConfirmationMaxDuration (D-086, D-088). Background checks stop and no new attempt is started.
     /// </summary>
     public bool NeedsAdmin { get; private set; }
 
     public string? GatewayAuthorizationReference { get; private set; }
     public string? GatewayCaptureReference { get; private set; }
     public string? GatewayVoidReference { get; private set; }
+    public string? GatewayRefundReference { get; private set; }
 
-    /// <summary>The gateway's code for the last failed authorization, capture or void.</summary>
+    /// <summary>The gateway's code for the last failed authorization, capture, void or refund.</summary>
     public string? LastFailureCode { get; private set; }
 
     public DateTime? AuthorizedAtUtc { get; private set; }
     public DateTime? FundedAtUtc { get; private set; }
     public DateTime? VoidedAtUtc { get; private set; }
+    public DateTime? RefundedAtUtc { get; private set; }
+
+    /// <summary>When the capture started waiting for confirmation (D-086); the 3-day limit counts from here.</summary>
+    public DateTime? ConfirmationStartedAtUtc { get; private set; }
 
     private EscrowPayment() { } // EF Core
 
@@ -99,12 +122,19 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
 
     /// <summary>
     /// Spec section 5 idempotency key; one capture belongs to one authorization attempt (D-071). Every automatic retry
-    /// of that capture uses this same key; only a new customer attempt changes it (D-073).
+    /// and every status check of that capture uses this same key; only a new customer attempt changes it (D-073, D-086).
     /// </summary>
     public string CaptureIdempotencyKey() => $"{Id}:capture-{AuthorizationAttempt}";
 
     /// <summary>Spec section 5 idempotency key for releasing the hold of the current attempt (D-083).</summary>
     public string VoidIdempotencyKey() => $"{Id}:void-{AuthorizationAttempt}";
+
+    /// <summary>Spec section 5 idempotency key for refunding the capture of the current attempt (D-091).</summary>
+    public string RefundIdempotencyKey() => $"{Id}:refund-{AuthorizationAttempt}";
+
+    /// <summary>True when the customer's previous authorization still holds money and must be voided first (D-083).</summary>
+    public bool HasHoldToVoidBeforeNewAttempt =>
+        Status == EscrowPaymentStatus.FundingFailed && GatewayAuthorizationReference is not null;
 
     /// <summary>First AuthorizePaymentMethod of a contract (D-070). Raises no event: the outcome does.</summary>
     public static ErrorOr<EscrowPayment> Open(Guid jobContractId, Guid customerAccountId, decimal amount, DateTime nowUtc)
@@ -128,9 +158,9 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     }
 
     /// <summary>
-    /// Next AuthorizePaymentMethod. Resumes an attempt with an unknown outcome (same key), or starts a new attempt
-    /// after a definite failure. Refused once the payment method is authorized, and while an Admin must check whether
-    /// an earlier capture took the money (D-073).
+    /// Next AuthorizePaymentMethod. Resumes an attempt with an unknown outcome (same key), or starts a new attempt after a
+    /// definite failure. Refused once authorized, while a capture waits for confirmation (D-086), and while the previous
+    /// authorization still holds money (it must be voided first, D-083).
     /// </summary>
     public ErrorOr<Success> BeginAuthorization(DateTime nowUtc)
     {
@@ -144,6 +174,9 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
             case EscrowPaymentStatus.Authorizing:
                 return Result.Success;
 
+            case EscrowPaymentStatus.FundingFailed when GatewayAuthorizationReference is not null:
+                return DomainErrors.EscrowPayment.PreviousHoldNotReleased;
+
             case EscrowPaymentStatus.AuthorizationFailed:
             case EscrowPaymentStatus.FundingFailed:
                 Status = EscrowPaymentStatus.Authorizing;
@@ -154,14 +187,40 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
                 Touch(nowUtc);
                 return Result.Success;
 
+            case EscrowPaymentStatus.AwaitingConfirmation:
+                return DomainErrors.EscrowPayment.PaymentBeingConfirmed;
+
             case EscrowPaymentStatus.Voiding:
             case EscrowPaymentStatus.Voided:
             case EscrowPaymentStatus.VoidFailed:
+            case EscrowPaymentStatus.Refunding:
+            case EscrowPaymentStatus.Refunded:
+            case EscrowPaymentStatus.RefundFailed:
                 return DomainErrors.EscrowPayment.Closed;
 
             default:
                 return DomainErrors.EscrowPayment.AlreadyAuthorized;
         }
+    }
+
+    /// <summary>
+    /// D-083: the hold of the failed attempt was voided before a new attempt starts, so the customer never has two holds.
+    /// Raises AuthorizationVoided for that attempt. Does nothing if there is no such hold.
+    /// </summary>
+    public void RecordPreviousAuthorizationVoided(string gatewayReference, DateTime nowUtc)
+    {
+        if (!HasHoldToVoidBeforeNewAttempt)
+        {
+            return;
+        }
+
+        GatewayAuthorizationReference = null;
+        GatewayVoidReference = gatewayReference;
+        VoidedAtUtc = nowUtc;
+        AddDomainEvent(new AuthorizationVoided(Id, JobContractId, CustomerAccountId, AuthorizationAttempt)
+        {
+            OccurredOnUtc = nowUtc,
+        });
     }
 
     /// <summary>2.1 -> PaymentMethodAuthorized. Does nothing if this attempt was already settled.</summary>
@@ -222,38 +281,25 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     /// <summary>2.2 -> EscrowFunded. Does nothing if this capture was already settled.</summary>
     public void RecordCaptureSucceeded(int attempt, string gatewayReference, DateTime nowUtc)
     {
-        if (!IsInProgress(EscrowPaymentStatus.Capturing, attempt))
+        if (IsInProgress(EscrowPaymentStatus.Capturing, attempt))
         {
-            return;
+            MarkFunded(gatewayReference, nowUtc);
         }
-
-        Status = EscrowPaymentStatus.Funded;
-        GatewayCaptureReference = gatewayReference;
-        FundedAtUtc = nowUtc;
-        LastFailureCode = null;
-        AddDomainEvent(new EscrowFunded(Id, JobContractId, CustomerAccountId, Amount) { OccurredOnUtc = nowUtc });
     }
 
     /// <summary>2.2 -> EscrowFundingFailed. Does nothing if this capture was already settled.</summary>
     public void RecordCaptureDeclined(int attempt, string failureCode, DateTime nowUtc)
     {
-        if (!IsInProgress(EscrowPaymentStatus.Capturing, attempt))
+        if (IsInProgress(EscrowPaymentStatus.Capturing, attempt))
         {
-            return;
+            FailFunding(failureCode, nowUtc);
         }
-
-        Status = EscrowPaymentStatus.FundingFailed;
-        LastFailureCode = failureCode;
-        AddDomainEvent(new EscrowFundingFailed(Id, JobContractId, CustomerAccountId, attempt, failureCode)
-        {
-            OccurredOnUtc = nowUtc,
-        });
     }
 
     /// <summary>
     /// 2.2 with no answer from the provider (D-073). Up to <paramref name="maxRetries"/> automatic retries, all with the
-    /// same key. After that the capture is recorded as failed with an unknown outcome (EscrowFundingFailed), the Admin
-    /// is alerted, and P10 can cancel the hire.
+    /// same key. After that the capture waits for confirmation (D-086): EscrowAwaitingConfirmation is raised, the gateway
+    /// is asked for the result in the background, and no new attempt can start meanwhile.
     /// </summary>
     public GatewayRetryDecision RecordCaptureOutcomeUnknown(int attempt, int maxRetries, DateTime nowUtc)
     {
@@ -269,22 +315,112 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
             return GatewayRetryDecision.Retry;
         }
 
-        Status = EscrowPaymentStatus.FundingFailed;
+        Status = EscrowPaymentStatus.AwaitingConfirmation;
+        ConfirmationStartedAtUtc = nowUtc;
+        AddDomainEvent(new EscrowAwaitingConfirmation(Id, JobContractId, CustomerAccountId, attempt) { OccurredOnUtc = nowUtc });
+        return GatewayRetryDecision.GaveUp;
+    }
+
+    /// <summary>
+    /// D-086: the gateway confirms the capture was taken. While the hire is still active the escrow becomes Funded and the
+    /// normal EscrowFunded flow continues. If the hire was cancelled meanwhile, the money must go back: the escrow moves to
+    /// Refunding and the caller starts RefundEscrowInFull (D-091). Returns true when a refund is needed.
+    /// </summary>
+    public bool RecordCaptureConfirmed(string gatewayReference, bool hireStillActive, DateTime nowUtc)
+    {
+        if (Status != EscrowPaymentStatus.AwaitingConfirmation || NeedsAdmin)
+        {
+            return false;
+        }
+
+        if (hireStillActive)
+        {
+            MarkFunded(gatewayReference, nowUtc);
+            return false;
+        }
+
+        Status = EscrowPaymentStatus.Refunding;
+        GatewayCaptureReference = gatewayReference;
+        GatewayRetryCount = 0;
+        Touch(nowUtc);
+        return true;
+    }
+
+    /// <summary>D-086: the gateway confirms the capture failed -> EscrowFundingFailed; the payment is unlocked.</summary>
+    public void RecordCaptureConfirmedFailed(string failureCode, DateTime nowUtc)
+    {
+        if (Status == EscrowPaymentStatus.AwaitingConfirmation && !NeedsAdmin)
+        {
+            FailFunding(failureCode, nowUtc);
+        }
+    }
+
+    /// <summary>
+    /// D-086: the gateway still gives no result. After <paramref name="maxDuration"/> since the confirmation started the
+    /// background checks stop, NeedsAdmin is set and EscrowConfirmationTimedOut alerts the Admins. Returns true then.
+    /// </summary>
+    public bool RecordConfirmationStillUnknown(TimeSpan maxDuration, DateTime nowUtc)
+    {
+        if (Status != EscrowPaymentStatus.AwaitingConfirmation || NeedsAdmin || nowUtc < ConfirmationStartedAtUtc + maxDuration)
+        {
+            return false;
+        }
+
         NeedsAdmin = true;
-        LastFailureCode = CaptureOutcomeUnknownCode;
-        AddDomainEvent(new EscrowFundingFailed(
-            Id, JobContractId, CustomerAccountId, attempt, CaptureOutcomeUnknownCode, OutcomeUnknown: true)
+        AddDomainEvent(new EscrowConfirmationTimedOut(Id, JobContractId, CustomerAccountId, AuthorizationAttempt)
         {
             OccurredOnUtc = nowUtc,
         });
+        return true;
+    }
+
+    /// <summary>2.8 RefundEscrowInFull -> EscrowRefunded (D-091). Does nothing if the refund was already settled.</summary>
+    public void RecordRefundSucceeded(string gatewayReference, DateTime nowUtc)
+    {
+        if (Status != EscrowPaymentStatus.Refunding)
+        {
+            return;
+        }
+
+        Status = EscrowPaymentStatus.Refunded;
+        GatewayRefundReference = gatewayReference;
+        RefundedAtUtc = nowUtc;
+        AddDomainEvent(new EscrowRefunded(Id, JobContractId, CustomerAccountId, Amount) { OccurredOnUtc = nowUtc });
+    }
+
+    /// <summary>RefundEscrowInFull declined -> EscrowRefundFailed, NeedsAdmin (D-091).</summary>
+    public void RecordRefundDeclined(string failureCode, DateTime nowUtc)
+    {
+        if (Status == EscrowPaymentStatus.Refunding)
+        {
+            FailRefund(failureCode, outcomeUnknown: false, nowUtc);
+        }
+    }
+
+    /// <summary>RefundEscrowInFull with no answer: same retry rule as the capture (D-073), then EscrowRefundFailed.</summary>
+    public GatewayRetryDecision RecordRefundOutcomeUnknown(int maxRetries, DateTime nowUtc)
+    {
+        if (Status != EscrowPaymentStatus.Refunding)
+        {
+            return GatewayRetryDecision.NotInProgress;
+        }
+
+        if (GatewayRetryCount < maxRetries)
+        {
+            GatewayRetryCount++;
+            Touch(nowUtc);
+            return GatewayRetryDecision.Retry;
+        }
+
+        FailRefund(RefundOutcomeUnknownCode, outcomeUnknown: true, nowUtc);
         return GatewayRetryDecision.GaveUp;
     }
 
     /// <summary>
     /// Start of VoidAuthorization after the hire was cancelled (D-083). Returns true when the gateway must be called.
-    /// Only an authorization that was granted and never captured is voided. A capture with an unknown outcome is left
-    /// to the Admin (voiding could hide a charge). An authorization with an unknown outcome has no reference to void,
-    /// so it fails at once with AuthorizationVoidFailed and the Admin is alerted.
+    /// Only an authorization that was granted, never captured and not voided yet is voided. A capture waiting for
+    /// confirmation is left alone (voiding could hide a charge; the confirmation decides, D-086). An authorization with an
+    /// unknown outcome has no reference to void, so it fails at once with AuthorizationVoidFailed and the Admins are alerted.
     /// </summary>
     public bool BeginVoid(DateTime nowUtc)
     {
@@ -294,7 +430,7 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
                 return true;
 
             case EscrowPaymentStatus.Authorized:
-            case EscrowPaymentStatus.FundingFailed when !NeedsAdmin:
+            case EscrowPaymentStatus.FundingFailed when !NeedsAdmin && GatewayAuthorizationReference is not null:
                 Status = EscrowPaymentStatus.Voiding;
                 GatewayRetryCount = 0;
                 Touch(nowUtc);
@@ -354,6 +490,25 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
         return GatewayRetryDecision.GaveUp;
     }
 
+    private void MarkFunded(string gatewayReference, DateTime nowUtc)
+    {
+        Status = EscrowPaymentStatus.Funded;
+        GatewayCaptureReference = gatewayReference;
+        FundedAtUtc = nowUtc;
+        LastFailureCode = null;
+        AddDomainEvent(new EscrowFunded(Id, JobContractId, CustomerAccountId, Amount) { OccurredOnUtc = nowUtc });
+    }
+
+    private void FailFunding(string failureCode, DateTime nowUtc)
+    {
+        Status = EscrowPaymentStatus.FundingFailed;
+        LastFailureCode = failureCode;
+        AddDomainEvent(new EscrowFundingFailed(Id, JobContractId, CustomerAccountId, AuthorizationAttempt, failureCode)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+    }
+
     private void FailVoid(string failureCode, bool outcomeUnknown, DateTime nowUtc)
     {
         Status = EscrowPaymentStatus.VoidFailed;
@@ -361,6 +516,17 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
         LastFailureCode = failureCode;
         AddDomainEvent(new AuthorizationVoidFailed(
             Id, JobContractId, CustomerAccountId, AuthorizationAttempt, failureCode, outcomeUnknown)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+    }
+
+    private void FailRefund(string failureCode, bool outcomeUnknown, DateTime nowUtc)
+    {
+        Status = EscrowPaymentStatus.RefundFailed;
+        NeedsAdmin = true;
+        LastFailureCode = failureCode;
+        AddDomainEvent(new EscrowRefundFailed(Id, JobContractId, CustomerAccountId, Amount, failureCode, outcomeUnknown)
         {
             OccurredOnUtc = nowUtc,
         });
