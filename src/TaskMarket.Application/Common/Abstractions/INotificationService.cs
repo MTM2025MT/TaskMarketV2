@@ -18,14 +18,20 @@ public interface INotificationService
     Task NotifyEscrowFundedAsync(Guid jobContractId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// 2.2: tell the customer that the capture failed. After a definite decline they can pay again within the payment
-    /// window; when the outcome is unknown they must not pay again, because an Admin is checking it (D-073).
+    /// 2.2: tell the customer that the capture failed and they can pay again within the payment window. Nothing is sent
+    /// when the hire is cancelled or the window is over (the cancellation email follows instead).
     /// </summary>
-    Task NotifyEscrowFundingFailedAsync(Guid jobContractId, bool outcomeUnknown, CancellationToken cancellationToken);
+    Task NotifyEscrowFundingFailedAsync(Guid jobContractId, CancellationToken cancellationToken);
 
-    /// <summary>2.3: tell both sides that the hire was cancelled because escrow was not funded in time.</summary>
+    /// <summary>
+    /// 2.3: tell both sides that the hire was cancelled, either because escrow was not funded in time or, when
+    /// <paramref name="paymentUnconfirmed"/>, because the payment could not be confirmed before the job (D-086).
+    /// </summary>
     Task NotifyHireCancelledAsync(
-        Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken);
+        Guid taskId, Guid customerAccountId, Guid contractorAccountId, bool paymentUnconfirmed, CancellationToken cancellationToken);
+
+    /// <summary>D-091: tell the customer that their payment was refunded in full.</summary>
+    Task NotifyEscrowRefundedAsync(Guid jobContractId, CancellationToken cancellationToken);
 
     /// <summary>D-088: alert every Admin account about payments that need a person to check them.</summary>
     Task NotifyAdminsOfPaymentProblemsAsync(IReadOnlyList<PaymentProblem> problems, CancellationToken cancellationToken);
@@ -33,10 +39,10 @@ public interface INotificationService
 
 public enum PaymentProblemKind
 {
-    /// <summary>A capture never got an answer within PaymentMaxRetries; the money may or may not have moved (D-073).</summary>
-    CaptureOutcomeUnknown = 1,
+    /// <summary>A capture stayed unknown for PaymentConfirmationMaxDuration; the money may or may not have moved (D-086).</summary>
+    CaptureUnconfirmed = 1,
 
-    /// <summary>An authorization hold of a cancelled hire could not be released (D-083).</summary>
+    /// <summary>An authorization hold could not be released (D-083).</summary>
     VoidFailed = 2,
 
     /// <summary>MarkContractFunded refused to copy the escrow state to the contract (D-089).</summary>
@@ -44,6 +50,9 @@ public enum PaymentProblemKind
 
     /// <summary>The daily reconciliation found a contract and its escrow that disagree (D-089).</summary>
     ReconciliationMismatch = 4,
+
+    /// <summary>The automatic refund of a confirmed capture for a cancelled hire failed (D-091).</summary>
+    RefundFailed = 5,
 }
 
 /// <summary>One payment that needs an Admin. Never contains payment method tokens or gateway references.</summary>

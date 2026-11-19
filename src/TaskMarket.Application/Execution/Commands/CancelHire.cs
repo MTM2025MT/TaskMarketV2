@@ -12,12 +12,17 @@ using TaskMarket.Domain.Finance;
 namespace TaskMarket.Application.Execution.Commands;
 
 /// <summary>
-/// 2.3 System CancelHire (sent by the P10 timer) -> HireCancelled. Does nothing if the escrow is funded or the state has
-/// moved on. Runs under the contract's payment lock, so it cannot overlap the start of a capture (D-074). While a capture
-/// has an unknown outcome the money may have moved, so the decision waits and is retried after PaymentRetryDelay; the
-/// wait ends when the capture is settled or gives up after PaymentMaxRetries (D-073). This is a money decision, so it
-/// reads the escrow, the source of truth (D-089), not the contract's Funded copy: a funding not yet copied by
-/// MarkContractFunded still stops the cancellation. The escrow is only read here (spec section 4).
+/// 2.3 System CancelHire (sent by the P10 timer, and by <c>RecheckHireAfterPaymentChangePolicy</c>) -> HireCancelled.
+/// Does nothing if the escrow is funded or the state has moved on. Runs under the contract's payment lock, so it cannot
+/// overlap the start of a capture or a confirmation (D-074, D-086).
+/// <list type="bullet">
+/// <item>Capture still being retried after the window: wait PaymentRetryDelay and check again (D-073).</item>
+/// <item>Capture waiting for confirmation: wait until the confirmation deadline (ScheduledDate minus
+/// PaymentConfirmationCutoff); at the deadline cancel with PaymentUnconfirmed, even before the window ends (D-086).</item>
+/// <item>Otherwise: the normal P10 rule (cancel after the window unless funded).</item>
+/// </list>
+/// Cancelling is a money decision, so it reads the escrow, the source of truth (D-089), not the contract's Funded copy.
+/// The escrow is only read here (spec section 4).
 /// </summary>
 public sealed record CancelHire(Guid JobContractId) : ICommand<ErrorOr<Success>>;
 
@@ -42,15 +47,31 @@ public sealed class CancelHireHandler(
 
         var now = clock.UtcNow;
         var payment = await payments.GetByJobContractIdAsync(contract.Id, cancellationToken);
-        if (payment?.Status == EscrowPaymentStatus.Capturing
-            && contract.Status == JobContractStatus.AwaitingPayment
-            && now >= contract.PaymentDueAtUtc)
+        var awaitingPayment = contract.Status == JobContractStatus.AwaitingPayment;
+
+        if (payment?.Status == EscrowPaymentStatus.Capturing && awaitingPayment && now >= contract.PaymentDueAtUtc)
         {
             scheduler.Schedule(command, now + options.Value.PaymentRetryDelay);
             return Result.Success;
         }
 
-        var result = contract.CancelHire(payment?.Status == EscrowPaymentStatus.Funded, now);
+        ErrorOr<Success> result;
+        if (payment?.Status == EscrowPaymentStatus.AwaitingConfirmation && awaitingPayment)
+        {
+            var deadline = contract.ConfirmationDeadline(options.Value.PaymentConfirmationCutoff);
+            if (now < deadline)
+            {
+                scheduler.Schedule(command, deadline);
+                return Result.Success;
+            }
+
+            result = contract.CancelHireForUnconfirmedPayment(deadline, now);
+        }
+        else
+        {
+            result = contract.CancelHire(payment?.Status == EscrowPaymentStatus.Funded, now);
+        }
+
         if (result.IsError)
         {
             return result.Errors;

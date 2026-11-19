@@ -19,24 +19,22 @@ public sealed class NotifyEscrowFundingFailedHandler(INotificationService notifi
     : IDomainEventHandler<EscrowFundingFailed>
 {
     public Task Handle(EscrowFundingFailed domainEvent, CancellationToken cancellationToken) =>
-        notifications.NotifyEscrowFundingFailedAsync(domainEvent.JobContractId, domainEvent.OutcomeUnknown, cancellationToken);
+        notifications.NotifyEscrowFundingFailedAsync(domainEvent.JobContractId, cancellationToken);
 }
 
-/// <summary>D-073: a capture that never got an answer may have taken the money, so an Admin must check it.</summary>
-public sealed class AlertAdminsOfUnknownCaptureHandler(INotificationService notifications)
-    : IDomainEventHandler<EscrowFundingFailed>
+/// <summary>D-086: the gateway never confirmed a capture within PaymentConfirmationMaxDuration.</summary>
+public sealed class AlertAdminsOfUnconfirmedCaptureHandler(INotificationService notifications)
+    : IDomainEventHandler<EscrowConfirmationTimedOut>
 {
-    public Task Handle(EscrowFundingFailed domainEvent, CancellationToken cancellationToken) =>
-        domainEvent.OutcomeUnknown
-            ? notifications.NotifyAdminsOfPaymentProblemsAsync(
-                [new PaymentProblem(PaymentProblemKind.CaptureOutcomeUnknown, domainEvent.JobContractId, domainEvent.EscrowPaymentId,
-                    $"The capture for authorization attempt {domainEvent.AuthorizationAttempt} gave no result after every retry. "
-                    + "Check with the payment provider whether the money was taken.")],
-                cancellationToken)
-            : Task.CompletedTask;
+    public Task Handle(EscrowConfirmationTimedOut domainEvent, CancellationToken cancellationToken) =>
+        notifications.NotifyAdminsOfPaymentProblemsAsync(
+            [new PaymentProblem(PaymentProblemKind.CaptureUnconfirmed, domainEvent.JobContractId, domainEvent.EscrowPaymentId,
+                $"The capture for authorization attempt {domainEvent.AuthorizationAttempt} is still unknown after every check. "
+                + "Ask the payment provider whether the money was taken; if it was and the hire is cancelled, refund it.")],
+            cancellationToken);
 }
 
-/// <summary>D-083: an authorization hold of a cancelled hire could not be released.</summary>
+/// <summary>D-083: an authorization hold could not be released.</summary>
 public sealed class AlertAdminsOfFailedVoidHandler(INotificationService notifications)
     : IDomainEventHandler<AuthorizationVoidFailed>
 {
@@ -48,10 +46,30 @@ public sealed class AlertAdminsOfFailedVoidHandler(INotificationService notifica
             cancellationToken);
 }
 
-/// <summary>2.3: both sides learn that the hire was cancelled.</summary>
+/// <summary>D-091: the customer gets the money back.</summary>
+public sealed class NotifyEscrowRefundedHandler(INotificationService notifications) : IDomainEventHandler<EscrowRefunded>
+{
+    public Task Handle(EscrowRefunded domainEvent, CancellationToken cancellationToken) =>
+        notifications.NotifyEscrowRefundedAsync(domainEvent.JobContractId, cancellationToken);
+}
+
+/// <summary>D-091: the automatic refund failed, so a person must return the money.</summary>
+public sealed class AlertAdminsOfFailedRefundHandler(INotificationService notifications)
+    : IDomainEventHandler<EscrowRefundFailed>
+{
+    public Task Handle(EscrowRefundFailed domainEvent, CancellationToken cancellationToken) =>
+        notifications.NotifyAdminsOfPaymentProblemsAsync(
+            [new PaymentProblem(PaymentProblemKind.RefundFailed, domainEvent.JobContractId, domainEvent.EscrowPaymentId,
+                $"The payment of {domainEvent.Amount} was taken for a cancelled hire but the refund failed ({domainEvent.FailureCode}). "
+                + "Refund the customer with the payment provider.")],
+            cancellationToken);
+}
+
+/// <summary>2.3: both sides learn that the hire was cancelled, and why (D-086).</summary>
 public sealed class NotifyHireCancelledHandler(INotificationService notifications) : IDomainEventHandler<HireCancelled>
 {
     public Task Handle(HireCancelled domainEvent, CancellationToken cancellationToken) =>
         notifications.NotifyHireCancelledAsync(
-            domainEvent.TaskId, domainEvent.CustomerAccountId, domainEvent.ContractorAccountId, cancellationToken);
+            domainEvent.TaskId, domainEvent.CustomerAccountId, domainEvent.ContractorAccountId, domainEvent.PaymentUnconfirmed,
+            cancellationToken);
 }

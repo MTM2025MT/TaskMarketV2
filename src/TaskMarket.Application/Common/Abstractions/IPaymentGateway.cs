@@ -35,6 +35,33 @@ public sealed record CapturePaymentRequest(string IdempotencyKey, decimal Amount
 /// <param name="AuthorizationReference">The provider's reference of the authorization to release.</param>
 public sealed record VoidAuthorizationRequest(string IdempotencyKey, string AuthorizationReference);
 
+/// <param name="IdempotencyKey">{EscrowPaymentId}:{operation} (spec section 5, D-071).</param>
+/// <param name="Amount">The amount to return to the customer.</param>
+/// <param name="CaptureReference">The provider's reference of the capture to refund.</param>
+public sealed record RefundPaymentRequest(string IdempotencyKey, decimal Amount, string CaptureReference);
+
+public enum PaymentOperationStatus
+{
+    /// <summary>The operation with this key was carried out (money held, taken, released or returned).</summary>
+    Succeeded = 1,
+
+    /// <summary>The operation with this key definitely did not happen (declined, or the provider has no such operation).</summary>
+    Failed = 2,
+
+    /// <summary>The provider could not tell (down, timeout). Ask again later.</summary>
+    Unknown = 3,
+}
+
+/// <summary>Answer of <see cref="IPaymentGateway.GetOperationStatusAsync"/>. Reference and failure code are at most 200 characters.</summary>
+public sealed record PaymentOperationStatusResult(PaymentOperationStatus Status, string? Reference, string? FailureCode)
+{
+    public static readonly PaymentOperationStatusResult Unknown = new(PaymentOperationStatus.Unknown, null, null);
+
+    public static PaymentOperationStatusResult Succeeded(string reference) => new(PaymentOperationStatus.Succeeded, reference, null);
+
+    public static PaymentOperationStatusResult Failed(string failureCode) => new(PaymentOperationStatus.Failed, null, failureCode);
+}
+
 /// <summary>
 /// Payment provider (spec sections 3 and 12). Only a fake exists for now. Phase 3a has the operations it uses;
 /// refund, split and payout are added with their rows. The same key must always give the same result.
@@ -47,4 +74,13 @@ public interface IPaymentGateway
 
     /// <summary>Releases an authorization that will never be captured (D-083). Not in spec section 12 (owner request).</summary>
     Task<PaymentGatewayResult> VoidAuthorizationAsync(VoidAuthorizationRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Returns a captured amount to the customer: row 2.8 RefundEscrowInFull (spec section 12), used early by D-091.</summary>
+    Task<PaymentGatewayResult> RefundAsync(RefundPaymentRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Asks the provider what happened to the operation with this idempotency key, without repeating it (D-086, owner
+    /// request; not in spec section 12). Used when a call never answered.
+    /// </summary>
+    Task<PaymentOperationStatusResult> GetOperationStatusAsync(string idempotencyKey, CancellationToken cancellationToken);
 }

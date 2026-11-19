@@ -11,6 +11,9 @@ public interface IEscrowPaymentRepository
     Task<EscrowPayment?> GetByJobContractIdAsync(Guid jobContractId, CancellationToken cancellationToken);
 
     void Add(EscrowPayment payment);
+
+    /// <summary>Escrow payments whose capture waits for confirmation and that are still checked (no NeedsAdmin, D-086).</summary>
+    Task<IReadOnlyList<Guid>> GetIdsAwaitingConfirmationAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>Read side of the daily reconciliation (D-087), implemented in Infrastructure with no tracking.</summary>
@@ -18,8 +21,8 @@ public interface IEscrowReconciliationReader
 {
     /// <summary>
     /// Every contract and escrow that disagree: a Funded contract without a Funded escrow of the contract price, a Funded
-    /// escrow (funded before <paramref name="settledBeforeUtc"/>) whose contract is not Funded, and a capture or void still
-    /// in progress since before <paramref name="settledBeforeUtc"/>.
+    /// escrow (funded before <paramref name="settledBeforeUtc"/>) whose contract is not Funded, and a capture, void or
+    /// refund still in progress since before <paramref name="settledBeforeUtc"/>.
     /// </summary>
     Task<IReadOnlyList<PaymentProblem>> FindMismatchesAsync(DateTime settledBeforeUtc, CancellationToken cancellationToken);
 }
