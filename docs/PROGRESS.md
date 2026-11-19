@@ -13,12 +13,13 @@ _Last updated: 2026-11-19_
 | Dependency updates (Dependabot PRs #1, #4, #3) | **Done** | `afec6ca`, `2345f52`, `2a831a5` |
 | Phase 2 – Tasks, offers, bidding, hire (rows 1.1–1.25, P3–P9, owner additions D-051…D-067) | **Done** | PR #5, merge commit `7bca83a` (`3b129ee`, `97e743c`, `3be2fc2`, `1b47b36`, `d431234`, `1d26be6`) |
 | Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | **Done.** Owner review 2026-11-19 applied (D-073, D-079, D-083, D-086…D-090) | PR #7, merge commit `858fa3e` (`840b58c`, `5147a0d`, `9528173`, `cb526c2`, `8079338`; review: `6a43900`, `b931871`, `3cee482`, `84e301f`) |
-| Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | `506499d`, `3e980b9`, `3fbebfc` (PR #9) |
+| Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
+| Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | `0e79443`, `0bfa4a6`, `e349b15` (PR #10) |
 | Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069) | Not started; waits for the owner | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests: 196 domain + 155 integration, green locally (Phase 2 ended at 130 + 73).
+Tests: 203 domain + 165 integration, green locally (Phase 2 ended at 130 + 73).
 
 ## What was built
 
@@ -108,6 +109,14 @@ Tests: 196 domain + 155 integration, green locally (Phase 2 ended at 130 + 73).
 - Tests for every branch, including "gateway down then back" and "job is tomorrow and the gateway never answers".
   Checked once in the real app with Hangfire: a capture that never answered was confirmed by the job and funded.
 
+**Phase 3a – third owner review** (D-094; no migration)
+- An authorization that never answers waits for confirmation like a capture. The customer's retry and the hourly job ask
+  `GetOperationStatusAsync` about the authorization's key: granted → its hold is voided before a new attempt; not granted →
+  a new attempt may start; unknown → 503 for the retry, and the job keeps asking with the same deadline (ScheduledDate − 6 h)
+  and 3-day limit. The job (System `ConfirmEscrowAuthorization`) also voids a hold it finds after the hire was cancelled,
+  and picks up an authorization left in flight for more than an hour.
+- Tests for every branch, including "gateway down then back" and "job is tomorrow and the authorization never answers".
+
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
   `dotnet format --verify-no-changes` → domain tests → integration tests against a SQL Server 2022 service
@@ -119,7 +128,7 @@ Tests: 196 domain + 155 integration, green locally (Phase 2 ended at 130 + 73).
 
 System commands (SendVerificationToken, ActivateContractor, ExpireDirectOffer, MatchContractors, RejectOtherBids,
 CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel, CaptureEscrowFunds, CancelHire, MarkContractFunded,
-VoidAuthorization, ReconcileEscrowFunding, ConfirmEscrowCapture, RefundEscrowInFull) are never exposed; a test checks that no write route can set a contract to
+VoidAuthorization, ReconcileEscrowFunding, ConfirmEscrowCapture, ConfirmEscrowAuthorization, RefundEscrowInFull) are never exposed; a test checks that no write route can set a contract to
 Funded. List endpoints take
 `?page=&pageSize=` (max 100).
 
@@ -242,8 +251,7 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. Owner reviews the decisions marked **needs owner review**: D-083 (two cases), D-086 (failure confirmed after the
-   window), D-092 (what a real adapter may call "Failed").
+1. No Phase 3a decision is waiting for review.
 2. Phase 3b (D-069), only when the owner starts it: rows 2.13–2.17 and 2.24–2.27, policies P16, P19, P20, the review
    `Comment`, `RatingAvg` and `ReviewCount`, and past jobs in the contractor read models (D-048). StartWork checks
    `JobContract.Status`; release and payout check the EscrowPayment state (D-089); the reconciliation pairs must be
@@ -258,10 +266,10 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 - Test projects are on xunit v2 with `xunit.runner.visualstudio` 4.x (which targets xunit v3). Works today
   (all tests discovered); consider migrating to xunit v3.
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
-- Phase 3a: an escrow with `NeedsAdmin` (capture unconfirmed after 3 days, failed void, failed refund) can only be fixed
-  in the database for now; Admin payment endpoints come with Phase 4 (D-086, D-088).
+- Phase 3a: an escrow with `NeedsAdmin` (authorization or capture unconfirmed after 3 days, failed void, failed refund) can
+  only be fixed in the database for now; Admin payment endpoints come with Phase 4 (D-086, D-088, D-094).
 - **Phase 5 (real gateway):** besides asking `GetOperationStatusAsync` every hour, handle the provider's webhooks to learn
-  payment results (capture, void, refund) as soon as they are known (D-086, D-092).
+  payment results (authorization, capture, void, refund) as soon as they are known (D-086, D-092, D-094).
 - Phase 3a: contracts hired before migration `Phase3aPayments` have no P10 timer (D-076); recreate the local database.
 - Phase 3a: P12 (no-show timer on `EscrowFunded`) belongs to Phase 4, so `EscrowFunded` triggers only MarkContractFunded
   and emails for now.
