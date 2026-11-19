@@ -251,7 +251,7 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. No Phase 3a decision is waiting for review.
+1. No Phase 3a decision is waiting for review (D-094 approved after the third review).
 2. Phase 3b (D-069), only when the owner starts it: rows 2.13–2.17 and 2.24–2.27, policies P16, P19, P20, the review
    `Comment`, `RatingAvg` and `ReviewCount`, and past jobs in the contractor read models (D-048). StartWork checks
    `JobContract.Status`; release and payout check the EscrowPayment state (D-089); the reconciliation pairs must be
