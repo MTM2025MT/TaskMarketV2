@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using TaskMarket.Domain.Communication;
 using TaskMarket.Domain.Execution;
+using TaskMarket.Domain.Finance;
 using TaskMarket.Domain.Identity;
 using TaskMarket.Domain.Marketplace;
 using TaskMarket.Infrastructure.Identity;
@@ -24,6 +25,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<ChatChannel> ChatChannels => Set<ChatChannel>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<JobContract> JobContracts => Set<JobContract>();
+    public DbSet<EscrowPayment> EscrowPayments => Set<EscrowPayment>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<OutboxMessageConsumer> OutboxMessageConsumers => Set<OutboxMessageConsumer>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();

@@ -13,6 +13,8 @@ using TaskMarket.Application.Common.Security;
 using TaskMarket.Application.Communication.Abstractions;
 using TaskMarket.Application.Communication.Queries;
 using TaskMarket.Application.Execution.Abstractions;
+using TaskMarket.Application.Execution.Queries;
+using TaskMarket.Application.Finance.Abstractions;
 using TaskMarket.Application.Identity.Abstractions;
 using TaskMarket.Application.Identity.Queries;
 using TaskMarket.Application.Marketplace.Abstractions;
@@ -20,6 +22,7 @@ using TaskMarket.Application.Marketplace.Queries;
 using TaskMarket.Infrastructure.Email;
 using TaskMarket.Infrastructure.Identity;
 using TaskMarket.Infrastructure.Jobs;
+using TaskMarket.Infrastructure.Payments;
 using TaskMarket.Infrastructure.Persistence;
 using TaskMarket.Infrastructure.Persistence.Outbox;
 using TaskMarket.Infrastructure.Persistence.ReadServices;
@@ -43,9 +46,22 @@ public static class DependencyInjection
         AddPersistence(services, connectionString);
         AddIdentityAndJwt(services, configuration);
         AddEmail(services, configuration);
+        AddPayments(services, configuration);
         AddJobs(services, configuration, connectionString);
 
         return services;
+    }
+
+    private static void AddPayments(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<FakePaymentGatewayOptions>()
+            .Bind(configuration.GetSection(FakePaymentGatewayOptions.SectionName))
+            .Validate(o => o.IsValid(), "Payments:Fake outcomes must be Succeed, Decline or Unavailable.")
+            .ValidateOnStart();
+
+        // A singleton, because it remembers the result of each idempotency key.
+        services.AddSingleton<FakePaymentGateway>();
+        services.AddSingleton<IPaymentGateway>(sp => sp.GetRequiredService<FakePaymentGateway>());
     }
 
     private static void AddPersistence(IServiceCollection services, string connectionString)
@@ -65,6 +81,8 @@ public static class DependencyInjection
         services.AddScoped<IDirectOfferRepository, DirectOfferRepository>();
         services.AddScoped<IBidRepository, BidRepository>();
         services.AddScoped<IJobContractRepository, JobContractRepository>();
+        services.AddScoped<IJobContractReadService, JobContractReadService>();
+        services.AddScoped<IEscrowPaymentRepository, EscrowPaymentRepository>();
         services.AddScoped<IChatChannelRepository, ChatChannelRepository>();
         services.AddScoped<IServiceCategoryLookup, ServiceCategoryLookup>();
         services.AddScoped<IContractorMatcher, ContractorMatcher>();

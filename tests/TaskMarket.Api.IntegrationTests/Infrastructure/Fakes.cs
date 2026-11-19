@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Mediator;
+using Microsoft.Extensions.Options;
 using TaskMarket.Application.Common.Abstractions;
 
 namespace TaskMarket.Api.IntegrationTests.Infrastructure;
@@ -49,6 +50,16 @@ public sealed partial class FakeEmailSender : IEmailSender
 
     [GeneratedRegex(@"accountId=(?<id>[0-9a-fA-F-]{36})&token=(?<token>[A-Za-z0-9_\-]+)")]
     private static partial Regex LinkRegex();
+}
+
+/// <summary>Options a test can change while the host runs, like a reloaded configuration file.</summary>
+public sealed class TestOptionsMonitor<T>(T value) : IOptionsMonitor<T>
+{
+    public T CurrentValue { get; set; } = value;
+
+    public T Get(string? name) => CurrentValue;
+
+    public IDisposable? OnChange(Action<T, string?> listener) => null;
 }
 
 /// <summary>Records scheduled System commands (no Hangfire in tests).</summary>

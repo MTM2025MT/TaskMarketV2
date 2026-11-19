@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using TaskMarket.Infrastructure.Jobs;
+using TaskMarket.Infrastructure.Payments;
 using TaskMarket.Infrastructure.Persistence;
 
 namespace TaskMarket.Infrastructure;
@@ -17,6 +18,9 @@ public static class InfrastructureStartup
     /// </summary>
     public static async Task UseInfrastructureAsync(this WebApplication app)
     {
+        app.Services.GetRequiredService<IOptions<FakePaymentGatewayOptions>>().Value
+            .EnsureAllowedIn(app.Environment.EnvironmentName);
+
         await DatabaseInitializer.InitializeAsync(app.Services);
 
         if (!app.Configuration.GetValue("Hangfire:Enabled", true))
