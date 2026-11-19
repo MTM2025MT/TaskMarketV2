@@ -312,6 +312,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("AuthorizedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("ConfirmationStartedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -326,6 +329,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(200)");
 
                     b.Property<string>("GatewayCaptureReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("GatewayRefundReference")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
@@ -345,6 +352,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.Property<bool>("NeedsAdmin")
                         .HasColumnType("bit");
+
+                    b.Property<DateTime?>("RefundedAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()

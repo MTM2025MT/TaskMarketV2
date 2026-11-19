@@ -41,9 +41,10 @@ internal sealed class EscrowReconciliationReader(AppDbContext dbContext) : IEscr
             where c.Status != JobContractStatus.Funded
             select new { ContractId = c.Id, ContractStatus = c.Status, EscrowId = e.Id }).ToListAsync(cancellationToken);
 
-        // A capture or void that has not moved for the whole grace period lost its retry job.
+        // A capture, void or refund that has not moved for the whole grace period lost its retry job.
         var stuck = await payments
-            .Where(e => (e.Status == EscrowPaymentStatus.Capturing || e.Status == EscrowPaymentStatus.Voiding)
+            .Where(e => (e.Status == EscrowPaymentStatus.Capturing || e.Status == EscrowPaymentStatus.Voiding
+                         || e.Status == EscrowPaymentStatus.Refunding)
                         && e.UpdatedAtUtc <= settledBeforeUtc)
             .Select(e => new { e.JobContractId, EscrowId = e.Id, e.Status, e.UpdatedAtUtc })
             .ToListAsync(cancellationToken);

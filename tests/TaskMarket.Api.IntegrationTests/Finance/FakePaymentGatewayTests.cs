@@ -113,6 +113,68 @@ public class FakePaymentGatewayTests
         gateway.Applied.ShouldHaveSingleItem().ShouldBe(new FakePaymentCall(FakePaymentGateway.VoidOperation, "p:void-1", 0m));
     }
 
+    // D-092: status lookup by idempotency key
+    [Fact]
+    public async Task Status_lookup_reports_what_happened_to_each_key()
+    {
+        var gateway = Gateway();
+        await gateway.CaptureAsync(Capture("p:capture-1"), CancellationToken.None);
+        _options.CurrentValue = new FakePaymentGatewayOptions { CaptureOutcome = FakePaymentOutcome.Decline };
+        await gateway.CaptureAsync(Capture("p:capture-2"), CancellationToken.None);
+
+        var succeeded = await gateway.GetOperationStatusAsync("p:capture-1", CancellationToken.None);
+        var declined = await gateway.GetOperationStatusAsync("p:capture-2", CancellationToken.None);
+        var neverReceived = await gateway.GetOperationStatusAsync("p:capture-3", CancellationToken.None);
+
+        succeeded.Status.ShouldBe(PaymentOperationStatus.Succeeded);
+        succeeded.Reference.ShouldNotBeNullOrEmpty();
+        declined.ShouldBe(PaymentOperationStatusResult.Failed(FakePaymentGateway.DeclinedCode));
+        neverReceived.ShouldBe(PaymentOperationStatusResult.Failed(FakePaymentGateway.NotFoundCode));
+        gateway.Calls.Count(c => c.Operation == FakePaymentGateway.StatusOperation).ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task Status_lookup_answers_Unknown_while_the_gateway_is_down_and_the_truth_once_it_is_back()
+    {
+        _options.CurrentValue = new FakePaymentGatewayOptions { CaptureOutcome = FakePaymentOutcome.SucceedButNeverAnswer };
+        var gateway = Gateway();
+        (await gateway.CaptureAsync(Capture("p:capture-1"), CancellationToken.None)).ShouldBe(PaymentGatewayResult.Unavailable);
+
+        _options.CurrentValue = new FakePaymentGatewayOptions { StatusLookupDown = true };
+        (await gateway.GetOperationStatusAsync("p:capture-1", CancellationToken.None)).ShouldBe(PaymentOperationStatusResult.Unknown);
+
+        _options.CurrentValue = new FakePaymentGatewayOptions();
+        (await gateway.GetOperationStatusAsync("p:capture-1", CancellationToken.None)).Status.ShouldBe(PaymentOperationStatus.Succeeded);
+    }
+
+    [Fact]
+    public async Task SucceedButNeverAnswer_applies_once_and_no_retry_with_the_same_key_ever_answers()
+    {
+        _options.CurrentValue = new FakePaymentGatewayOptions { CaptureOutcome = FakePaymentOutcome.SucceedButNeverAnswer };
+        var gateway = Gateway();
+
+        await gateway.CaptureAsync(Capture("p:capture-1"), CancellationToken.None);
+        _options.CurrentValue = new FakePaymentGatewayOptions();
+        var retried = await gateway.CaptureAsync(Capture("p:capture-1"), CancellationToken.None);
+
+        retried.ShouldBe(PaymentGatewayResult.Unavailable);
+        gateway.Applied.ShouldHaveSingleItem().IdempotencyKey.ShouldBe("p:capture-1");
+    }
+
+    [Fact]
+    public async Task Refund_has_its_own_configured_outcome()
+    {
+        var gateway = Gateway();
+        var refunded = await gateway.RefundAsync(new RefundPaymentRequest("p:refund-1", 100m, "capture-reference"), CancellationToken.None);
+
+        _options.CurrentValue = new FakePaymentGatewayOptions { RefundOutcome = FakePaymentOutcome.Decline };
+        var declined = await gateway.RefundAsync(new RefundPaymentRequest("p:refund-2", 100m, "capture-reference"), CancellationToken.None);
+
+        refunded.Outcome.ShouldBe(PaymentGatewayOutcome.Succeeded);
+        declined.Outcome.ShouldBe(PaymentGatewayOutcome.Declined);
+        gateway.Applied.ShouldHaveSingleItem().ShouldBe(new FakePaymentCall(FakePaymentGateway.RefundOperation, "p:refund-1", 100m));
+    }
+
     // D-082
     [Theory]
     [InlineData("Development")]

@@ -538,31 +538,33 @@ public sealed partial class PaymentFlowTests(TaskMarketApiFactory factory) : IDi
 
     private DateTime InDays(int days) => factory.Clock.UtcNow.AddDays(days);
 
-    private async Task<Hire> HireByDirectOfferAsync()
+    private async Task<Hire> HireByDirectOfferAsync(TimeSpan? scheduledIn = null)
     {
         var city = TaskMarketApiFactory.NewCity();
         var (customer, customerId) = await factory.CreateCustomerAsync();
         var (contractor, contractorId, profileId) = await factory.CreateActiveContractorAsync(city, [Plumbing]);
-        var taskId = await CreateDraftAsync(customer, city);
-        var offerId = await SendOfferAsync(customer, taskId, profileId);
+        var taskId = await CreateDraftAsync(customer, city, scheduledIn);
+        var offerId = await SendOfferAsync(customer, taskId, profileId, scheduledIn);
         (await contractor.PostAsync($"/api/direct-offers/{offerId}/accept", null)).EnsureSuccessStatusCode();
         await factory.DrainOutboxAsync(); // P7 hires
         var contractId = await factory.WithDbAsync(db => db.JobContracts.Where(c => c.SourceId == offerId).Select(c => c.Id).SingleAsync());
         return new Hire(customer, customerId, contractor, contractorId, profileId, taskId, contractId);
     }
 
-    private async Task<Guid> CreateDraftAsync(HttpClient customer, string city)
+    private async Task<Guid> CreateDraftAsync(HttpClient customer, string city, TimeSpan? scheduledIn = null)
     {
         var response = await customer.PostAsJsonAsync("/api/tasks",
-            new TaskDraftRequest("Fix tap", null, Plumbing, city, "Main Street 1", "1", null, InDays(7), null, null));
+            new TaskDraftRequest("Fix tap", null, Plumbing, city, "Main Street 1", "1", null, ScheduledAt(scheduledIn), null, null));
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<CreateTaskDraftResponse>())!.TaskId;
     }
 
-    private async Task<Guid> SendOfferAsync(HttpClient customer, Guid taskId, Guid profileId)
+    private DateTime ScheduledAt(TimeSpan? scheduledIn) => factory.Clock.UtcNow + (scheduledIn ?? TimeSpan.FromDays(7));
+
+    private async Task<Guid> SendOfferAsync(HttpClient customer, Guid taskId, Guid profileId, TimeSpan? scheduledIn = null)
     {
         var response = await customer.PostAsJsonAsync($"/api/tasks/{taskId}/direct-offers",
-            new SendDirectOfferRequest(profileId, Price, InDays(7)));
+            new SendDirectOfferRequest(profileId, Price, ScheduledAt(scheduledIn)));
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<SendDirectOfferResponse>())!.DirectOfferId;
     }

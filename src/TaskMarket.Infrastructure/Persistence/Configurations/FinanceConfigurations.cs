@@ -19,6 +19,7 @@ internal sealed class EscrowPaymentConfiguration : IEntityTypeConfiguration<Escr
         builder.Property(x => x.GatewayAuthorizationReference).HasMaxLength(GatewayValueLength);
         builder.Property(x => x.GatewayCaptureReference).HasMaxLength(GatewayValueLength);
         builder.Property(x => x.GatewayVoidReference).HasMaxLength(GatewayValueLength);
+        builder.Property(x => x.GatewayRefundReference).HasMaxLength(GatewayValueLength);
         builder.Property(x => x.LastFailureCode).HasMaxLength(GatewayValueLength);
         builder.HasOne<JobContract>().WithMany().HasForeignKey(x => x.JobContractId);
         builder.HasOne<UserAccount>().WithMany().HasForeignKey(x => x.CustomerAccountId);

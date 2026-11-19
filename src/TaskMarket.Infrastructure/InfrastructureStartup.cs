@@ -41,6 +41,12 @@ public static class InfrastructureStartup
             job => job.RunAsync(CancellationToken.None),
             reconciliation.Cron); // UTC
 
+        var confirmation = app.Services.GetRequiredService<IOptions<PaymentConfirmationOptions>>().Value;
+        app.Services.GetRequiredService<IRecurringJobManager>().AddOrUpdate<PaymentConfirmationJob>(
+            PaymentConfirmationJob.RecurringJobId,
+            job => job.RunAsync(CancellationToken.None),
+            confirmation.Cron); // UTC
+
         if (app.Environment.IsDevelopment())
         {
             app.UseHangfireDashboard("/hangfire"); // local requests only (default filter)

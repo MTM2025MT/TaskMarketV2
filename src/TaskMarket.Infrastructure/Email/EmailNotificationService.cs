@@ -2,12 +2,14 @@ using System.Net;
 using Microsoft.EntityFrameworkCore;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Common.Security;
+using TaskMarket.Domain.Execution;
 using TaskMarket.Infrastructure.Persistence;
 
 namespace TaskMarket.Infrastructure.Email;
 
 /// <summary>INotificationService over email (D-046). Plain notices; links come with the frontend.</summary>
-internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSender emailSender) : INotificationService
+internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSender emailSender, IClock clock)
+    : INotificationService
 {
     private const int MaxProblemsPerAlert = 100;
 
@@ -94,7 +96,21 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
             $"The customer's payment for \"{title}\" is now held in escrow.", cancellationToken);
     }
 
-    public async Task NotifyEscrowFundingFailedAsync(Guid jobContractId, bool outcomeUnknown, CancellationToken cancellationToken)
+    public async Task NotifyEscrowFundingFailedAsync(Guid jobContractId, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null || contract.Status != JobContractStatus.AwaitingPayment || clock.UtcNow >= contract.PaymentDueAtUtc)
+        {
+            return; // the customer cannot pay again; the cancellation email tells them instead (D-086)
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.CustomerAccountId, "Your payment did not go through",
+            $"We could not take your payment for \"{title}\". Please pay again before the payment window ends, or the hire will be cancelled.",
+            cancellationToken);
+    }
+
+    public async Task NotifyEscrowRefundedAsync(Guid jobContractId, CancellationToken cancellationToken)
     {
         var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
         if (contract is null)
@@ -103,17 +119,8 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
         }
 
         var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
-        if (outcomeUnknown)
-        {
-            await SendIfKnownAsync(contract.CustomerAccountId, "We could not confirm your payment",
-                $"The payment provider did not confirm your payment for \"{title}\". Please do not pay again: our team is checking it with the provider. "
-                + "If the payment cannot be confirmed before the payment window ends, the hire will be cancelled.",
-                cancellationToken);
-            return;
-        }
-
-        await SendIfKnownAsync(contract.CustomerAccountId, "Your payment did not go through",
-            $"We could not take your payment for \"{title}\". Please pay again before the payment window ends, or the hire will be cancelled.",
+        await SendIfKnownAsync(contract.CustomerAccountId, "Your payment was refunded",
+            $"Your payment for \"{title}\" was confirmed after the hire had been cancelled, so it has been refunded to you in full.",
             cancellationToken);
     }
 
@@ -146,9 +153,21 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
     }
 
     public async Task NotifyHireCancelledAsync(
-        Guid taskId, Guid customerAccountId, Guid contractorAccountId, CancellationToken cancellationToken)
+        Guid taskId, Guid customerAccountId, Guid contractorAccountId, bool paymentUnconfirmed, CancellationToken cancellationToken)
     {
         var title = await TaskTitleAsync(taskId, cancellationToken);
+        if (paymentUnconfirmed)
+        {
+            await SendIfKnownAsync(customerAccountId, "Your job will not happen",
+                $"We could not confirm your payment for \"{title}\" with the payment provider in time, so the job will not happen and the hire was cancelled. "
+                + "The task is back in your drafts. If the payment is confirmed later, it will be refunded to you automatically.",
+                cancellationToken);
+            await SendIfKnownAsync(contractorAccountId, "A job will not happen",
+                $"The customer's payment for \"{title}\" could not be confirmed in time, so the job will not happen and the hire was cancelled.",
+                cancellationToken);
+            return;
+        }
+
         await SendIfKnownAsync(customerAccountId, "Your hire was cancelled",
             $"The payment for \"{title}\" was not completed in time, so the hire was cancelled and the task is back in your drafts.",
             cancellationToken);
@@ -159,7 +178,7 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
     private Task<ContractParties?> ContractPartiesAsync(Guid jobContractId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.AsNoTracking()
             .Where(c => c.Id == jobContractId)
-            .Select(c => new ContractParties(c.TaskId, c.CustomerAccountId, c.ContractorAccountId))
+            .Select(c => new ContractParties(c.TaskId, c.CustomerAccountId, c.ContractorAccountId, c.Status, c.PaymentDueAtUtc))
             .FirstOrDefaultAsync(cancellationToken);
 
     private async Task SendIfKnownAsync(Guid accountId, string subject, string text, CancellationToken cancellationToken)
@@ -171,7 +190,8 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
         }
     }
 
-    private sealed record ContractParties(Guid TaskId, Guid CustomerAccountId, Guid ContractorAccountId);
+    private sealed record ContractParties(
+        Guid TaskId, Guid CustomerAccountId, Guid ContractorAccountId, JobContractStatus Status, DateTime PaymentDueAtUtc);
 
     private async Task<string> TaskTitleAsync(Guid taskId, CancellationToken cancellationToken) =>
         await dbContext.Tasks.AsNoTracking().Where(t => t.Id == taskId).Select(t => t.Title).FirstOrDefaultAsync(cancellationToken)

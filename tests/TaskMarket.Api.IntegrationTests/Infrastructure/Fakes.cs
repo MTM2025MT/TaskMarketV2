@@ -82,6 +82,12 @@ public sealed class TestPaymentGateway(FakePaymentGateway inner) : IPaymentGatew
     public Task<PaymentGatewayResult> CaptureAsync(CapturePaymentRequest request, CancellationToken cancellationToken) =>
         inner.CaptureAsync(request, cancellationToken);
 
+    public Task<PaymentGatewayResult> RefundAsync(RefundPaymentRequest request, CancellationToken cancellationToken) =>
+        inner.RefundAsync(request, cancellationToken);
+
+    public Task<PaymentOperationStatusResult> GetOperationStatusAsync(string idempotencyKey, CancellationToken cancellationToken) =>
+        inner.GetOperationStatusAsync(idempotencyKey, cancellationToken);
+
     public Task<PaymentGatewayResult> VoidAuthorizationAsync(VoidAuthorizationRequest request, CancellationToken cancellationToken)
     {
         if (VoidOutcome is null)
