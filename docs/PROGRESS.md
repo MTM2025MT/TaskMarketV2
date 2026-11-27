@@ -15,7 +15,7 @@ _Last updated: 2026-11-27_
 | Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | **Done.** Owner review 2026-11-19 applied (D-073, D-079, D-083, D-086…D-090) | PR #7, merge commit `858fa3e` (`840b58c`, `5147a0d`, `9528173`, `cb526c2`, `8079338`; review: `6a43900`, `b931871`, `3cee482`, `84e301f`) |
 | Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
 | Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | PR #10, merge commit `08dc87f` (`0e79443`, `0bfa4a6`, `e349b15`, `7e8ebbf`) |
-| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Built**, waits for the owner's review ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | branch `phase-3b` (`a34c436` review document; build commit and PR in the PR) |
+| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Built**, waits for the owner's review ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | PR #13, branch `phase-3b` (`a34c436` review document, `b936e57` build) |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
