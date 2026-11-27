@@ -226,6 +226,15 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTime?>("ApprovedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("ApprovedAutomatically")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime?>("AutoApproveAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid>("ContractorAccountId")
                         .HasColumnType("uniqueidentifier");
 
@@ -254,6 +263,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int>("RevisionCount")
+                        .HasColumnType("int");
+
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -281,6 +293,12 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("WorkCompletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("WorkStartedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ContractorProfileId");
@@ -295,6 +313,56 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.HasIndex("CustomerAccountId", "CreatedAtUtc");
 
                     b.ToTable("JobContracts", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Execution.Review", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("JobContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Rating")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("RevieweeAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ReviewerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Side")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractorProfileId", "Side");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ContractorProfileId", "Side"), new[] { "Rating" });
+
+                    b.HasIndex("JobContractId", "Side")
+                        .IsUnique();
+
+                    b.ToTable("Reviews", (string)null);
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Finance.EscrowPayment", b =>
@@ -356,6 +424,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("RefundedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("ReleasedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()
                         .ValueGeneratedOnAddOrUpdate()
@@ -380,6 +451,87 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("EscrowPayments", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.Payout", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("Attempt")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ContractorAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EscrowPaymentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("GatewayReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("GrossAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("JobContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("LastFailureCode")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<bool>("NeedsAdmin")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("PaidOutAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("PlatformFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("PlatformFeePercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("decimal(5,2)");
+
+                    b.Property<int>("RetryCount")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ContractorProfileId");
+
+                    b.HasIndex("EscrowPaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("JobContractId");
+
+                    b.ToTable("Payouts", (string)null);
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Identity.ContractorProfile", b =>
@@ -682,6 +834,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<string>("City")
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
@@ -1062,11 +1217,47 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("TaskMarket.Domain.Execution.Review", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Execution.JobContract", null)
+                        .WithMany()
+                        .HasForeignKey("JobContractId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("TaskMarket.Domain.Finance.EscrowPayment", b =>
                 {
                     b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
                         .WithMany()
                         .HasForeignKey("CustomerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Execution.JobContract", null)
+                        .WithMany()
+                        .HasForeignKey("JobContractId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.Payout", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Finance.EscrowPayment", null)
+                        .WithMany()
+                        .HasForeignKey("EscrowPaymentId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 

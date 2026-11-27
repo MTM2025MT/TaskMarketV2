@@ -65,6 +65,14 @@ internal sealed class JobContractRepository(AppDbContext dbContext) : IJobContra
     public void Add(JobContract contract) => dbContext.JobContracts.Add(contract);
 }
 
+internal sealed class ReviewRepository(AppDbContext dbContext) : IReviewRepository
+{
+    public Task<bool> ExistsAsync(Guid jobContractId, ReviewSide side, CancellationToken cancellationToken) =>
+        dbContext.Reviews.AnyAsync(x => x.JobContractId == jobContractId && x.Side == side, cancellationToken);
+
+    public void Add(Review review) => dbContext.Reviews.Add(review);
+}
+
 internal sealed class ChatChannelRepository(AppDbContext dbContext) : IChatChannelRepository
 {
     public Task<ChatChannel?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>

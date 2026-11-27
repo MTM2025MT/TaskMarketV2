@@ -175,6 +175,81 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
             $"The customer did not complete the payment for \"{title}\" in time, so the hire was cancelled.", cancellationToken);
     }
 
+    public async Task NotifyWorkStartedAsync(Guid jobContractId, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.CustomerAccountId, "Work started",
+            $"The contractor has started the work on \"{title}\".", cancellationToken);
+    }
+
+    public async Task NotifyWorkCompletedAsync(Guid jobContractId, DateTime autoApproveAtUtc, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.CustomerAccountId, "Work completed, please check it",
+            $"The contractor has completed the work on \"{title}\". Please approve it or ask for a revision. If you do nothing, "
+            + $"the work is approved automatically on {autoApproveAtUtc:yyyy-MM-dd HH:mm} UTC and the contractor is paid.",
+            cancellationToken);
+    }
+
+    public async Task NotifyRevisionRequestedAsync(Guid jobContractId, int revisionCount, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.ContractorAccountId, "Revision requested",
+            $"The customer asked for a revision of the work on \"{title}\" (revision {revisionCount}). See the chat for details "
+            + "and complete the work again when it is done.", cancellationToken);
+    }
+
+    public async Task NotifyWorkApprovedAsync(Guid jobContractId, bool automatically, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.ContractorAccountId, "Work approved",
+            automatically
+                ? $"Your work on \"{title}\" was approved automatically because the customer did not respond in time. The payment is on its way."
+                : $"The customer approved your work on \"{title}\". The payment is on its way.",
+            cancellationToken);
+    }
+
+    public async Task NotifyContractorPaidOutAsync(Guid payoutId, CancellationToken cancellationToken)
+    {
+        var payout = await dbContext.Payouts.AsNoTracking()
+            .Where(p => p.Id == payoutId)
+            .Select(p => new { p.JobContractId, p.ContractorAccountId, p.NetAmount, p.PlatformFee })
+            .FirstOrDefaultAsync(cancellationToken);
+        var contract = payout is null ? null : await ContractPartiesAsync(payout.JobContractId, cancellationToken);
+        if (payout is null || contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(payout.ContractorAccountId, "You have been paid",
+            $"We sent you {payout.NetAmount:0.00} for \"{title}\" (platform fee {payout.PlatformFee:0.00}).", cancellationToken);
+    }
+
     private Task<ContractParties?> ContractPartiesAsync(Guid jobContractId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.AsNoTracking()
             .Where(c => c.Id == jobContractId)

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using TaskMarket.Api.Common;
 using TaskMarket.Application.Common.Paging;
 using TaskMarket.Application.Common.Security;
+using TaskMarket.Application.Execution.Commands;
 using TaskMarket.Application.Execution.Queries;
 using TaskMarket.Application.Finance.Commands;
 
@@ -12,7 +13,13 @@ namespace TaskMarket.Api.Controllers;
 /// <summary>An opaque token from the payment provider's client side. Card details never reach this API (D-078).</summary>
 public sealed record AuthorizePaymentMethodRequest(string PaymentMethodToken);
 
-/// <summary>Job contracts: read model and payment. CaptureEscrowFunds and CancelHire are System commands, not endpoints.</summary>
+/// <summary>2.26 / 2.27: a rating from 1 to 5 and an optional comment (at most 1000 characters).</summary>
+public sealed record ReviewRequest(int Rating, string? Comment);
+
+/// <summary>
+/// Job contracts: read model, payment, work and reviews. CaptureEscrowFunds, CancelHire, AutoApproveWork, ReleaseEscrowFunds
+/// and PayoutContractor are System commands, not endpoints.
+/// </summary>
 [Route("api/job-contracts")]
 [Authorize]
 public sealed class JobContractsController(ISender sender) : ApiController
@@ -49,6 +56,71 @@ public sealed class JobContractsController(ISender sender) : ApiController
     {
         var result = await sender.Send(
             new AuthorizePaymentMethod(User.GetAccountId(), id, request.PaymentMethodToken), cancellationToken);
+        return result.Match(Ok, Problem);
+    }
+
+    /// <summary>2.13 StartWork (the contract's contractor): only once the payment is held in escrow.</summary>
+    [HttpPost("{id:guid}/start-work")]
+    [Authorize(Roles = Roles.Contractor)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> StartWork(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new StartWork(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
+    /// 2.14 CompleteWork (the contract's contractor). The customer then approves or asks for a revision; without an answer
+    /// the work is approved automatically after AutoApproveAfter (P16).
+    /// </summary>
+    [HttpPost("{id:guid}/complete-work")]
+    [Authorize(Roles = Roles.Contractor)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> CompleteWork(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new CompleteWork(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>2.15 ApproveWork (the contract's customer). The escrow is released and the contractor paid in the background.</summary>
+    [HttpPost("{id:guid}/approve-work")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> ApproveWork(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new ApproveWork(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>2.17 RequestRevision (the contract's customer), at most MaxRevisions times. Explain the changes in the chat.</summary>
+    [HttpPost("{id:guid}/request-revision")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> RequestRevision(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new RequestRevision(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>2.26 ReviewContractor (the contract's customer), once, after the work is approved and paid out of escrow.</summary>
+    [HttpPost("{id:guid}/review-contractor")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType<ReviewResult>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReviewContractor(Guid id, ReviewRequest request, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new ReviewContractor(User.GetAccountId(), id, request.Rating, request.Comment), cancellationToken);
+        return result.Match(Ok, Problem);
+    }
+
+    /// <summary>2.27 ReviewCustomer (the contract's contractor), once, after the work is approved and paid out of escrow.</summary>
+    [HttpPost("{id:guid}/review-customer")]
+    [Authorize(Roles = Roles.Contractor)]
+    [ProducesResponseType<ReviewResult>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> ReviewCustomer(Guid id, ReviewRequest request, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new ReviewCustomer(User.GetAccountId(), id, request.Rating, request.Comment), cancellationToken);
         return result.Match(Ok, Problem);
     }
 }

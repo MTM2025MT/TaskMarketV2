@@ -136,8 +136,23 @@ public sealed partial class PaymentFlowTests
 
         writeRoutes.ShouldNotBeEmpty();
         writeRoutes.ShouldNotContain(r => r.Contains("fund", StringComparison.OrdinalIgnoreCase));
+
+        // Phase 3b: release, payout and auto-approve are System commands too (spec section 14).
+        writeRoutes.ShouldNotContain(r => r.Contains("release", StringComparison.OrdinalIgnoreCase));
+        writeRoutes.ShouldNotContain(r => r.Contains("payout", StringComparison.OrdinalIgnoreCase));
+        writeRoutes.ShouldNotContain(r => r.Contains("auto-approve", StringComparison.OrdinalIgnoreCase));
         writeRoutes.Where(r => r.Contains("job-contracts", StringComparison.OrdinalIgnoreCase))
-            .ShouldBe(["api/job-contracts/{id:guid}/authorize-payment"], ignoreOrder: true);
+            .ShouldBe(
+            [
+                "api/job-contracts/{id:guid}/authorize-payment",
+                "api/job-contracts/{id:guid}/start-work",
+                "api/job-contracts/{id:guid}/complete-work",
+                "api/job-contracts/{id:guid}/approve-work",
+                "api/job-contracts/{id:guid}/request-revision",
+                "api/job-contracts/{id:guid}/review-contractor",
+                "api/job-contracts/{id:guid}/review-customer",
+            ],
+            ignoreOrder: true);
     }
 
     // ---- D-083: VoidAuthorization releases the hold of a cancelled hire

@@ -12,7 +12,8 @@ internal sealed class JobContractReadService(AppDbContext dbContext) : IJobContr
     {
         var rows = await Rows(dbContext.JobContracts.AsNoTracking().Where(c => c.Id == jobContractId))
             .ToListAsync(cancellationToken);
-        return rows.Select(ToDto).FirstOrDefault();
+        var reviews = await ReviewsAsync(rows, cancellationToken);
+        return rows.Select(r => ToDto(r, reviews)).FirstOrDefault();
     }
 
     public async Task<PagedResult<JobContractDto>> GetForAccountAsync(
@@ -23,9 +24,10 @@ internal sealed class JobContractReadService(AppDbContext dbContext) : IJobContr
         var total = await filtered.CountAsync(cancellationToken);
         var paged = filtered.OrderByDescending(c => c.CreatedAtUtc).ThenBy(c => c.Id).Skip((page - 1) * pageSize).Take(pageSize);
         var rows = await Rows(paged).ToListAsync(cancellationToken);
+        var reviews = await ReviewsAsync(rows, cancellationToken);
         var items = rows
             .OrderByDescending(r => r.Contract.CreatedAtUtc).ThenBy(r => r.Contract.Id)
-            .Select(ToDto)
+            .Select(r => ToDto(r, reviews))
             .ToList();
         return new PagedResult<JobContractDto>(items, page, pageSize, total);
     }
@@ -35,19 +37,39 @@ internal sealed class JobContractReadService(AppDbContext dbContext) : IJobContr
         join t in dbContext.Tasks.AsNoTracking() on c.TaskId equals t.Id
         join e in dbContext.EscrowPayments.AsNoTracking() on c.Id equals e.JobContractId into payments
         from e in payments.DefaultIfEmpty()
-        select new ContractRow(c, t.Title, e);
+        join p in dbContext.Payouts.AsNoTracking() on c.Id equals p.JobContractId into payouts
+        from p in payouts.DefaultIfEmpty()
+        select new ContractRow(c, t.Title, e, p);
 
-    private static JobContractDto ToDto(ContractRow row)
+    private async Task<ILookup<Guid, ReviewDto>> ReviewsAsync(List<ContractRow> rows, CancellationToken cancellationToken)
+    {
+        var ids = rows.Select(r => r.Contract.Id).ToList();
+        var reviews = await dbContext.Reviews.AsNoTracking()
+            .Where(r => ids.Contains(r.JobContractId))
+            .OrderBy(r => r.CreatedAtUtc)
+            .ToListAsync(cancellationToken);
+        return reviews.ToLookup(
+            r => r.JobContractId, r => new ReviewDto(r.Id, r.Side.ToString(), r.Rating, r.Comment, r.CreatedAtUtc));
+    }
+
+    private static JobContractDto ToDto(ContractRow row, ILookup<Guid, ReviewDto> reviews)
     {
         var c = row.Contract;
         var e = row.Payment;
+        var p = row.Payout;
         var escrow = e is null
             ? null
-            : new EscrowStateDto(e.Status.ToString(), e.Amount, e.AuthorizationAttempt, e.LastFailureCode, e.AuthorizedAtUtc, e.FundedAtUtc);
+            : new EscrowStateDto(e.Status.ToString(), e.Amount, e.AuthorizationAttempt, e.LastFailureCode, e.AuthorizedAtUtc,
+                e.FundedAtUtc, e.ReleasedAtUtc);
+        var payout = p is null
+            ? null
+            : new PayoutStateDto(p.Status.ToString(), p.GrossAmount, p.PlatformFeePercent, p.PlatformFee, p.NetAmount, p.Attempt,
+                p.PaidOutAtUtc);
         return new JobContractDto(c.Id, c.TaskId, row.TaskTitle, c.CustomerAccountId, c.ContractorProfileId, c.ContractorAccountId,
             c.Price, c.ScheduledDateUtc, c.Status.ToString(), c.HiredAtUtc, c.PaymentDueAtUtc, c.HireCancelledAtUtc,
-            c.FundedAtUtc, c.CreatedAtUtc, c.UpdatedAtUtc, escrow);
+            c.FundedAtUtc, c.CreatedAtUtc, c.UpdatedAtUtc, escrow, c.WorkStartedAtUtc, c.WorkCompletedAtUtc, c.AutoApproveAtUtc,
+            c.RevisionCount, c.ApprovedAtUtc, c.ApprovedAutomatically, payout, reviews[c.Id].ToList());
     }
 
-    private sealed record ContractRow(JobContract Contract, string TaskTitle, EscrowPayment? Payment);
+    private sealed record ContractRow(JobContract Contract, string TaskTitle, EscrowPayment? Payment, Payout? Payout);
 }

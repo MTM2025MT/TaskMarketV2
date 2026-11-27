@@ -67,13 +67,14 @@ public sealed record NegotiationDto(
     DateTime UpdatedAtUtc,
     IReadOnlyList<NegotiationRoundDto> Rounds);
 
-/// <summary>Rating is null until reviews exist (Phase 3, D-048).</summary>
+/// <summary>Rating: average of the customers' ratings, null without reviews (D-103).</summary>
 public sealed record ContractorSummaryDto(
     Guid ContractorProfileId, string DisplayName, string City, IReadOnlyList<int> CategoryIds, decimal? Rating, int ReviewCount);
 
+/// <summary>A job whose work was approved; <see cref="CompletedAtUtc"/> is the approval time (D-103).</summary>
 public sealed record PastJobDto(Guid TaskId, string Title, DateTime CompletedAtUtc);
 
-/// <summary>Rating and past jobs are empty until work and reviews exist (Phase 3, D-048).</summary>
+/// <summary>Rating (null without reviews), review count and up to 20 past jobs, newest first (D-103).</summary>
 public sealed record ContractorPublicProfileDto(
     Guid ContractorProfileId,
     string DisplayName,

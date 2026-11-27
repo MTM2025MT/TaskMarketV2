@@ -19,6 +19,7 @@
   and wait for approval before starting the next phase.
 - **Never put secrets in `appsettings.json`** (or any committed appsettings file). Use `dotnet user-secrets`
   locally and environment variables in deployment.
+- **Delete a branch after its PR is merged**, both locally and on `origin`.
 
 Agreed tooling and every other decision not in the spec (Mediator, Shouldly, test projects, `.sln`, CI, ...)
 are in [docs/DECISIONS.md](docs/DECISIONS.md).

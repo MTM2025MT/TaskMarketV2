@@ -28,6 +28,9 @@ public sealed record TaskMatchedWithContractors(
 /// </summary>
 public sealed record BiddingClosed(Guid TaskId, int BiddingRound, Guid? AcceptedBidId) : DomainEvent;
 
+/// <summary>MarkTaskCompleted (D-107, owner decision; not in spec section 7): the work of its contract was approved.</summary>
+public sealed record TaskCompleted(Guid TaskId, Guid JobContractId, Guid CustomerAccountId) : DomainEvent;
+
 /// <summary>1.22 ReturnTaskToDraft.</summary>
 public sealed record TaskReturnedToDraft(Guid TaskId) : DomainEvent;
 

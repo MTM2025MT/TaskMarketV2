@@ -33,13 +33,17 @@ public sealed class FakePaymentGatewayOptions
     public FakePaymentOutcome CaptureOutcome { get; init; } = FakePaymentOutcome.Succeed;
     public FakePaymentOutcome RefundOutcome { get; init; } = FakePaymentOutcome.Succeed;
 
+    /// <summary>Outcome of PayoutContractor (row 2.25, D-101).</summary>
+    public FakePaymentOutcome PayoutOutcome { get; init; } = FakePaymentOutcome.Succeed;
+
     /// <summary>The gateway is down for status lookups: every lookup answers Unknown (D-092).</summary>
     public bool StatusLookupDown { get; init; }
 
     /// <summary>The fake moves no real money, so a Production host refuses to start unless this is set (D-082).</summary>
     public bool AllowInProduction { get; init; }
 
-    public bool IsValid() => Enum.IsDefined(AuthorizeOutcome) && Enum.IsDefined(CaptureOutcome) && Enum.IsDefined(RefundOutcome);
+    public bool IsValid() => Enum.IsDefined(AuthorizeOutcome) && Enum.IsDefined(CaptureOutcome) && Enum.IsDefined(RefundOutcome)
+        && Enum.IsDefined(PayoutOutcome);
 
     public void EnsureAllowedIn(string environmentName)
     {
@@ -56,7 +60,7 @@ public sealed class FakePaymentGatewayOptions
 public sealed record FakePaymentCall(string Operation, string IdempotencyKey, decimal Amount);
 
 /// <summary>
-/// IPaymentGateway without a provider (spec section 3). Authorize, capture and refund return their configured outcome;
+/// IPaymentGateway without a provider (spec section 3). Authorize, capture, refund and payout return their configured outcome;
 /// void is a no-op success (D-083). Like a real provider, a key that already has a definite result returns that result
 /// again and is never applied twice; "Unavailable" is not remembered. The status lookup reports what happened to a key:
 /// carried out (Succeeded), declined or never received (Failed), or Unknown while the lookup is down. Memory only.
@@ -67,6 +71,7 @@ public sealed class FakePaymentGateway(IOptionsMonitor<FakePaymentGatewayOptions
     public const string CaptureOperation = "capture";
     public const string VoidOperation = "void";
     public const string RefundOperation = "refund";
+    public const string PayoutOperation = "payout";
     public const string StatusOperation = "status";
     public const string DeclinedCode = "fake_declined";
     public const string NotFoundCode = "fake_not_found";
@@ -93,6 +98,9 @@ public sealed class FakePaymentGateway(IOptionsMonitor<FakePaymentGatewayOptions
 
     public Task<PaymentGatewayResult> RefundAsync(RefundPaymentRequest request, CancellationToken cancellationToken) =>
         Task.FromResult(Execute(RefundOperation, request.IdempotencyKey, request.Amount, options.CurrentValue.RefundOutcome));
+
+    public Task<PaymentGatewayResult> PayoutAsync(PayoutRequest request, CancellationToken cancellationToken) =>
+        Task.FromResult(Execute(PayoutOperation, request.IdempotencyKey, request.Amount, options.CurrentValue.PayoutOutcome));
 
     public Task<PaymentOperationStatusResult> GetOperationStatusAsync(string idempotencyKey, CancellationToken cancellationToken)
     {

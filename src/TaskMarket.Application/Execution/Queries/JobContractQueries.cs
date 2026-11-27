@@ -14,9 +14,23 @@ public sealed record EscrowStateDto(
     int? AuthorizationAttempt,
     string? LastFailureCode,
     DateTime? AuthorizedAtUtc,
-    DateTime? FundedAtUtc);
+    DateTime? FundedAtUtc,
+    DateTime? ReleasedAtUtc = null);
 
-/// <summary>Read model "Contract status, scheduled date, escrow state" (spec section 11).</summary>
+/// <summary>The contractor's payout (D-108): shown to the contractor only. Gateway references are never returned.</summary>
+public sealed record PayoutStateDto(
+    string Status,
+    decimal GrossAmount,
+    decimal PlatformFeePercent,
+    decimal PlatformFee,
+    decimal NetAmount,
+    int Attempt,
+    DateTime? PaidOutAtUtc);
+
+/// <summary>A review of the contract (2.26, 2.27); both parties see both reviews.</summary>
+public sealed record ReviewDto(Guid ReviewId, string Side, int Rating, string? Comment, DateTime CreatedAtUtc);
+
+/// <summary>Read model "Contract status, scheduled date, escrow state" (spec section 11), with the work of Phase 3b.</summary>
 public sealed record JobContractDto(
     Guid Id,
     Guid TaskId,
@@ -33,26 +47,36 @@ public sealed record JobContractDto(
     DateTime? FundedAtUtc,
     DateTime CreatedAtUtc,
     DateTime UpdatedAtUtc,
-    EscrowStateDto? Escrow)
+    EscrowStateDto? Escrow,
+    DateTime? WorkStartedAtUtc = null,
+    DateTime? WorkCompletedAtUtc = null,
+    DateTime? AutoApproveAtUtc = null,
+    int RevisionCount = 0,
+    DateTime? ApprovedAtUtc = null,
+    bool ApprovedAutomatically = false,
+    PayoutStateDto? Payout = null,
+    IReadOnlyList<ReviewDto>? Reviews = null)
 {
     public const string EscrowPending = "Pending";
 
     /// <summary>
-    /// The customer sees the full payment state. The contractor only learns whether the money is in escrow:
-    /// declined payments are the customer's private information (D-080).
+    /// The customer sees the full payment state but not the payout (the fee is the contractor's business, D-108). The
+    /// contractor only learns whether the money is in escrow or released: declined payments are the customer's private
+    /// information (D-080).
     /// </summary>
     public JobContractDto ForViewer(Guid accountId)
     {
         if (accountId == CustomerAccountId)
         {
-            return this;
+            return this with { Payout = null };
         }
 
-        var funded = Escrow?.Status == nameof(EscrowPaymentStatus.Funded);
+        var shown = Escrow?.Status is nameof(EscrowPaymentStatus.Funded) or nameof(EscrowPaymentStatus.Released);
         return this with
         {
-            Escrow = new EscrowStateDto(
-                funded ? nameof(EscrowPaymentStatus.Funded) : EscrowPending, Price, null, null, null, funded ? Escrow!.FundedAtUtc : null),
+            Escrow = shown
+                ? new EscrowStateDto(Escrow!.Status, Price, null, null, null, Escrow.FundedAtUtc, Escrow.ReleasedAtUtc)
+                : new EscrowStateDto(EscrowPending, Price, null, null, null, null),
         };
     }
 }

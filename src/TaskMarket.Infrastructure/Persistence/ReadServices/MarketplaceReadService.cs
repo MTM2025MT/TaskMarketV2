@@ -9,6 +9,9 @@ namespace TaskMarket.Infrastructure.Persistence.ReadServices;
 
 internal sealed class MarketplaceReadService(AppDbContext dbContext) : IMarketplaceReadService
 {
+    /// <summary>The public profile lists at most this many past jobs (newest first).</summary>
+    private const int MaxPastJobs = 20;
+
     public async Task<IReadOnlyList<CategoryDto>> GetCategoriesAsync(CancellationToken cancellationToken) =>
         await dbContext.ServiceCategories.AsNoTracking()
             .OrderBy(c => c.Name)
@@ -112,9 +115,12 @@ internal sealed class MarketplaceReadService(AppDbContext dbContext) : IMarketpl
         var profiles = await query.OrderByDescending(p => p.CreatedAtUtc).ThenBy(p => p.Id).Skip((page - 1) * pageSize).Take(pageSize)
             .ToListAsync(cancellationToken);
 
-        // Rating comes with reviews in Phase 3 (D-048).
+        var ratings = await RatingsAsync(profiles.ConvertAll(p => p.Id), cancellationToken);
         var items = profiles.ConvertAll(p =>
-            new ContractorSummaryDto(p.Id, p.DisplayName, p.City, p.CategoryIds.ToList(), Rating: null, ReviewCount: 0));
+        {
+            var (rating, count) = ratings.GetValueOrDefault(p.Id);
+            return new ContractorSummaryDto(p.Id, p.DisplayName, p.City, p.CategoryIds.ToList(), rating, count);
+        });
         return new PagedResult<ContractorSummaryDto>(items, page, pageSize, total);
     }
 
@@ -124,11 +130,42 @@ internal sealed class MarketplaceReadService(AppDbContext dbContext) : IMarketpl
         var p = await dbContext.ContractorProfiles.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == contractorProfileId, cancellationToken);
 
-        // Rating and past jobs come with work completion and reviews in Phase 3 (D-048).
-        return p is null
-            ? null
-            : new ContractorPublicProfileDto(p.Id, p.DisplayName, p.Bio, p.City, p.CategoryIds.ToList(),
-                p.IsAvailableForMatching, Rating: null, ReviewCount: 0, PastJobs: []);
+        if (p is null)
+        {
+            return null;
+        }
+
+        var (rating, count) = (await RatingsAsync([p.Id], cancellationToken)).GetValueOrDefault(p.Id);
+
+        // Past jobs = the contractor's approved contracts, newest first (D-103).
+        var pastJobs = await (
+                from c in dbContext.JobContracts.AsNoTracking()
+                where c.ContractorProfileId == p.Id && c.Status == JobContractStatus.WorkApproved
+                join t in dbContext.Tasks.AsNoTracking() on c.TaskId equals t.Id
+                orderby c.ApprovedAtUtc descending, c.Id
+                select new PastJobDto(t.Id, t.Title, c.ApprovedAtUtc!.Value))
+            .Take(MaxPastJobs)
+            .ToListAsync(cancellationToken);
+
+        return new ContractorPublicProfileDto(p.Id, p.DisplayName, p.Bio, p.City, p.CategoryIds.ToList(),
+            p.IsAvailableForMatching, rating, count, pastJobs);
+    }
+
+    /// <summary>
+    /// D-103: the average of the customers' ratings of each contractor (2 decimals) and the number of reviews, computed from
+    /// the Reviews table so nothing has to be kept in sync. No reviews: rating null, count 0.
+    /// </summary>
+    private async Task<Dictionary<Guid, (decimal? Rating, int Count)>> RatingsAsync(
+        List<Guid> contractorProfileIds, CancellationToken cancellationToken)
+    {
+        var rows = await dbContext.Reviews.AsNoTracking()
+            .Where(r => r.Side == ReviewSide.CustomerReviewsContractor && contractorProfileIds.Contains(r.ContractorProfileId))
+            .GroupBy(r => r.ContractorProfileId)
+            .Select(g => new { ContractorProfileId = g.Key, Sum = g.Sum(r => r.Rating), Count = g.Count() })
+            .ToListAsync(cancellationToken);
+        return rows.ToDictionary(
+            r => r.ContractorProfileId,
+            r => ((decimal?)Math.Round((decimal)r.Sum / r.Count, 2, MidpointRounding.AwayFromZero), r.Count));
     }
 
     /// <summary>Lists are sorted newest first (D-058).</summary>

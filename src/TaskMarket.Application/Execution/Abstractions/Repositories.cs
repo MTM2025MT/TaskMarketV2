@@ -13,3 +13,11 @@ public interface IJobContractRepository
 
     void Add(JobContract contract);
 }
+
+public interface IReviewRepository
+{
+    /// <summary>One review per side per contract (D-102; also a unique index).</summary>
+    Task<bool> ExistsAsync(Guid jobContractId, ReviewSide side, CancellationToken cancellationToken);
+
+    void Add(Review review);
+}

@@ -16,6 +16,15 @@ public enum JobContractStatus
     /// the source of truth for money stays EscrowPayment (D-089).
     /// </summary>
     Funded = 3,
+
+    /// <summary>2.13 StartWork, or 2.17 RequestRevision sent the work back (D-095).</summary>
+    WorkStarted = 4,
+
+    /// <summary>2.14 CompleteWork: waits for the customer to approve or ask for a revision (P16 timer, D-096).</summary>
+    WorkCompleted = 5,
+
+    /// <summary>2.15 ApproveWork or 2.16 AutoApproveWork (see ApprovedAutomatically). Final for the work (D-095).</summary>
+    WorkApproved = 6,
 }
 
 /// <summary>Where the agreement came from.</summary>
@@ -55,9 +64,47 @@ public sealed record ContractMarkedFunded(
     Guid EscrowPaymentId,
     decimal Amount) : DomainEvent;
 
+/// <summary>2.13 StartWork.</summary>
+public sealed record WorkStarted(
+    Guid JobContractId, Guid TaskId, Guid CustomerAccountId, Guid ContractorAccountId) : DomainEvent;
+
 /// <summary>
-/// Contract after hire (spec section 6). Phase 3a adds the payment window, CancelHire and MarkContractFunded; work, cancel
-/// and dispute come later.
+/// 2.14 CompleteWork (triggers P16). <paramref name="AutoApproveAtUtc"/> is when AutoApproveWork may approve this completion
+/// (D-096); <paramref name="RevisionCount"/> is the number of revisions asked before it.
+/// </summary>
+public sealed record WorkCompleted(
+    Guid JobContractId,
+    Guid TaskId,
+    Guid CustomerAccountId,
+    Guid ContractorAccountId,
+    int RevisionCount,
+    DateTime AutoApproveAtUtc) : DomainEvent;
+
+/// <summary>2.15 ApproveWork (triggers P19 and MarkTaskCompleted, D-107).</summary>
+public sealed record WorkApproved(
+    Guid JobContractId,
+    Guid TaskId,
+    Guid CustomerAccountId,
+    Guid ContractorProfileId,
+    Guid ContractorAccountId,
+    decimal Price) : DomainEvent;
+
+/// <summary>2.16 AutoApproveWork (triggers P19 and MarkTaskCompleted, D-107).</summary>
+public sealed record WorkAutoApproved(
+    Guid JobContractId,
+    Guid TaskId,
+    Guid CustomerAccountId,
+    Guid ContractorProfileId,
+    Guid ContractorAccountId,
+    decimal Price) : DomainEvent;
+
+/// <summary>2.17 RequestRevision: the work goes back to WorkStarted; <paramref name="RevisionCount"/> counts this one.</summary>
+public sealed record RevisionRequested(
+    Guid JobContractId, Guid TaskId, Guid CustomerAccountId, Guid ContractorAccountId, int RevisionCount) : DomainEvent;
+
+/// <summary>
+/// Contract after hire (spec section 6). Phase 3a adds the payment window, CancelHire and MarkContractFunded; Phase 3b adds
+/// the work, rows 2.13 to 2.17. Cancel after funding, no-show, reject and dispute come in Phase 4.
 /// </summary>
 public sealed class JobContract : AggregateRoot<Guid>
 {
@@ -83,7 +130,30 @@ public sealed class JobContract : AggregateRoot<Guid>
     /// <summary>When MarkContractFunded ran (D-079).</summary>
     public DateTime? FundedAtUtc { get; private set; }
 
-    /// <summary>Active until it is cancelled or finished (finishing comes in later phases).</summary>
+    public DateTime? WorkStartedAtUtc { get; private set; }
+
+    /// <summary>The latest CompleteWork.</summary>
+    public DateTime? WorkCompletedAtUtc { get; private set; }
+
+    /// <summary>
+    /// Set at every CompleteWork to completion + AutoApproveAfter and cleared when the work moves on (D-096). AutoApproveWork
+    /// does nothing before it, so a timer left from before a revision cannot approve a later completion.
+    /// </summary>
+    public DateTime? AutoApproveAtUtc { get; private set; }
+
+    /// <summary>Revisions asked so far (2.17). Never goes down.</summary>
+    public int RevisionCount { get; private set; }
+
+    public DateTime? ApprovedAtUtc { get; private set; }
+
+    /// <summary>True when 2.16 AutoApproveWork approved the work, false for the customer's 2.15 ApproveWork.</summary>
+    public bool ApprovedAutomatically { get; private set; }
+
+    /// <summary>The contract is Funded or in a later work state (D-104).</summary>
+    public bool IsFundedOrLater => Status is JobContractStatus.Funded or JobContractStatus.WorkStarted
+        or JobContractStatus.WorkCompleted or JobContractStatus.WorkApproved;
+
+    /// <summary>Active until it is cancelled. An approved contract stays active: its task stays with its contractor.</summary>
     public bool IsActive => Status != JobContractStatus.HireCancelled;
 
     private JobContract() { } // EF Core
@@ -190,9 +260,9 @@ public sealed class JobContract : AggregateRoot<Guid>
     public ErrorOr<Success> MarkFunded(
         Guid escrowPaymentId, Guid escrowJobContractId, bool escrowIsFunded, decimal escrowAmount, DateTime nowUtc)
     {
-        if (Status == JobContractStatus.Funded)
+        if (IsFundedOrLater)
         {
-            return Result.Success;
+            return Result.Success; // a late or repeated copy after work started is harmless (D-104)
         }
 
         if (Status != JobContractStatus.AwaitingPayment)
@@ -219,5 +289,125 @@ public sealed class JobContract : AggregateRoot<Guid>
         FundedAtUtc = nowUtc;
         AddDomainEvent(new ContractMarkedFunded(Id, TaskId, escrowPaymentId, escrowAmount) { OccurredOnUtc = nowUtc });
         return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.13 Contractor StartWork -> WorkStarted. Rule: only when escrow is funded (the contract's Funded copy, D-079) and work
+    /// has not started. No time rule: the spec has none (D-095).
+    /// </summary>
+    public ErrorOr<Success> StartWork(DateTime nowUtc)
+    {
+        if (Status is JobContractStatus.WorkStarted or JobContractStatus.WorkCompleted or JobContractStatus.WorkApproved)
+        {
+            return DomainErrors.JobContract.WorkAlreadyStarted;
+        }
+
+        if (Status != JobContractStatus.Funded)
+        {
+            return DomainErrors.JobContract.NotFunded;
+        }
+
+        Status = JobContractStatus.WorkStarted;
+        WorkStartedAtUtc = nowUtc;
+        AddDomainEvent(new WorkStarted(Id, TaskId, CustomerAccountId, ContractorAccountId) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.14 Contractor CompleteWork -> WorkCompleted (triggers P16). Only while WorkStarted, also after a revision. Fixes
+    /// AutoApproveAtUtc for this completion (D-096).
+    /// </summary>
+    public ErrorOr<Success> CompleteWork(TimeSpan autoApproveAfter, DateTime nowUtc)
+    {
+        if (Status != JobContractStatus.WorkStarted)
+        {
+            return DomainErrors.JobContract.WorkNotStarted;
+        }
+
+        Status = JobContractStatus.WorkCompleted;
+        WorkCompletedAtUtc = nowUtc;
+        var autoApproveAt = nowUtc + autoApproveAfter;
+        AutoApproveAtUtc = autoApproveAt;
+        AddDomainEvent(new WorkCompleted(Id, TaskId, CustomerAccountId, ContractorAccountId, RevisionCount, autoApproveAt)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+        return Result.Success;
+    }
+
+    /// <summary>2.15 Customer ApproveWork -> WorkApproved (triggers P19). Only in WorkCompleted.</summary>
+    public ErrorOr<Success> ApproveWork(DateTime nowUtc)
+    {
+        if (Status != JobContractStatus.WorkCompleted)
+        {
+            return DomainErrors.JobContract.WorkNotCompleted;
+        }
+
+        Approve(automatically: false, nowUtc);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.16 System AutoApproveWork -> WorkAutoApproved (sent by the P16 timer). Rule: only if still WorkCompleted (and, from
+    /// Phase 4, not disputed). Does nothing once the state moved on (D-041), or before AutoApproveAtUtc of the current
+    /// completion (D-096): a timer left from an earlier completion fires too early for the current one.
+    /// </summary>
+    public ErrorOr<Success> AutoApproveWork(DateTime nowUtc)
+    {
+        if (Status == JobContractStatus.WorkCompleted && AutoApproveAtUtc is not null && nowUtc >= AutoApproveAtUtc)
+        {
+            Approve(automatically: true, nowUtc);
+        }
+
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.17 Customer RequestRevision -> RevisionRequested; the state returns to WorkStarted and the contractor completes
+    /// again. Rule: only in WorkCompleted and RevisionCount &lt; <paramref name="maxRevisions"/>. After the limit the customer
+    /// can only approve (reject and dispute come in Phase 4).
+    /// </summary>
+    public ErrorOr<Success> RequestRevision(int maxRevisions, DateTime nowUtc)
+    {
+        if (Status != JobContractStatus.WorkCompleted)
+        {
+            return DomainErrors.JobContract.WorkNotCompleted;
+        }
+
+        if (RevisionCount >= maxRevisions)
+        {
+            return DomainErrors.JobContract.RevisionLimitReached;
+        }
+
+        RevisionCount++;
+        Status = JobContractStatus.WorkStarted;
+        AutoApproveAtUtc = null;
+        AddDomainEvent(new RevisionRequested(Id, TaskId, CustomerAccountId, ContractorAccountId, RevisionCount)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+        return Result.Success;
+    }
+
+    private void Approve(bool automatically, DateTime nowUtc)
+    {
+        Status = JobContractStatus.WorkApproved;
+        ApprovedAtUtc = nowUtc;
+        ApprovedAutomatically = automatically;
+        AutoApproveAtUtc = null;
+        if (automatically)
+        {
+            AddDomainEvent(new WorkAutoApproved(Id, TaskId, CustomerAccountId, ContractorProfileId, ContractorAccountId, Price)
+            {
+                OccurredOnUtc = nowUtc,
+            });
+        }
+        else
+        {
+            AddDomainEvent(new WorkApproved(Id, TaskId, CustomerAccountId, ContractorProfileId, ContractorAccountId, Price)
+            {
+                OccurredOnUtc = nowUtc,
+            });
+        }
     }
 }

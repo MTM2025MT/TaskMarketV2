@@ -83,6 +83,8 @@ public static class DependencyInjection
         services.AddScoped<IJobContractRepository, JobContractRepository>();
         services.AddScoped<IJobContractReadService, JobContractReadService>();
         services.AddScoped<IEscrowPaymentRepository, EscrowPaymentRepository>();
+        services.AddScoped<IPayoutRepository, PayoutRepository>();
+        services.AddScoped<IReviewRepository, ReviewRepository>();
         services.AddScoped<IEscrowReconciliationReader, EscrowReconciliationReader>();
         services.AddScoped<IChatChannelRepository, ChatChannelRepository>();
         services.AddScoped<IServiceCategoryLookup, ServiceCategoryLookup>();

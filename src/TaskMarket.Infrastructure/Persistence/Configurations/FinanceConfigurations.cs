@@ -30,3 +30,28 @@ internal sealed class EscrowPaymentConfiguration : IEntityTypeConfiguration<Escr
         builder.Ignore(x => x.DomainEvents);
     }
 }
+
+internal sealed class PayoutConfiguration : IEntityTypeConfiguration<Payout>
+{
+    private const int GatewayValueLength = 200;
+
+    public void Configure(EntityTypeBuilder<Payout> builder)
+    {
+        builder.ToTable("Payouts");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.PlatformFeePercent).HasPrecision(5, 2);
+        builder.Property(x => x.GatewayReference).HasMaxLength(GatewayValueLength);
+        builder.Property(x => x.LastFailureCode).HasMaxLength(GatewayValueLength);
+        builder.HasOne<EscrowPayment>().WithMany().HasForeignKey(x => x.EscrowPaymentId);
+        builder.HasOne<JobContract>().WithMany().HasForeignKey(x => x.JobContractId);
+        builder.HasOne<ContractorProfile>().WithMany().HasForeignKey(x => x.ContractorProfileId);
+
+        // One payout per escrow payment (D-099): a repeated EscrowReleased can never create a second payout.
+        builder.HasIndex(x => x.EscrowPaymentId).IsUnique();
+        builder.HasIndex(x => x.JobContractId);
+        builder.AddRowVersion();
+        builder.Ignore(x => x.DomainEvents);
+    }
+}
