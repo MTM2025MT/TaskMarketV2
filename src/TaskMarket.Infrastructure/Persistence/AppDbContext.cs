@@ -26,6 +26,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
     public DbSet<JobContract> JobContracts => Set<JobContract>();
     public DbSet<EscrowPayment> EscrowPayments => Set<EscrowPayment>();
+    public DbSet<Payout> Payouts => Set<Payout>();
+    public DbSet<Review> Reviews => Set<Review>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<OutboxMessageConsumer> OutboxMessageConsumers => Set<OutboxMessageConsumer>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();

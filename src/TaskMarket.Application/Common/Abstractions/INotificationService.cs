@@ -33,6 +33,21 @@ public interface INotificationService
     /// <summary>D-091: tell the customer that their payment was refunded in full.</summary>
     Task NotifyEscrowRefundedAsync(Guid jobContractId, CancellationToken cancellationToken);
 
+    /// <summary>2.13 (D-106): tell the customer that the contractor started the work.</summary>
+    Task NotifyWorkStartedAsync(Guid jobContractId, CancellationToken cancellationToken);
+
+    /// <summary>2.14 (D-106): ask the customer to approve or request a revision before <paramref name="autoApproveAtUtc"/>.</summary>
+    Task NotifyWorkCompletedAsync(Guid jobContractId, DateTime autoApproveAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>2.17 (D-106): tell the contractor that the customer asked for revision number <paramref name="revisionCount"/>.</summary>
+    Task NotifyRevisionRequestedAsync(Guid jobContractId, int revisionCount, CancellationToken cancellationToken);
+
+    /// <summary>2.15 / 2.16 (D-106): tell the contractor that the work was approved, by the customer or automatically.</summary>
+    Task NotifyWorkApprovedAsync(Guid jobContractId, bool automatically, CancellationToken cancellationToken);
+
+    /// <summary>2.25 (D-106): tell the contractor that the payout was sent, with the net amount and the platform fee.</summary>
+    Task NotifyContractorPaidOutAsync(Guid payoutId, CancellationToken cancellationToken);
+
     /// <summary>D-088: alert every Admin account about payments that need a person to check them.</summary>
     Task NotifyAdminsOfPaymentProblemsAsync(IReadOnlyList<PaymentProblem> problems, CancellationToken cancellationToken);
 }
@@ -53,6 +68,12 @@ public enum PaymentProblemKind
 
     /// <summary>The automatic refund of a confirmed capture for a cancelled hire failed (D-091).</summary>
     RefundFailed = 5,
+
+    /// <summary>ReleaseEscrowFunds refused: the approved contract and its escrow disagree (D-098).</summary>
+    ReleaseRefused = 6,
+
+    /// <summary>The contractor payout failed after PayoutMaxRetries (D-099).</summary>
+    PayoutFailed = 7,
 }
 
 /// <summary>One payment that needs an Admin. Never contains payment method tokens or gateway references.</summary>

@@ -40,6 +40,11 @@ public sealed record VoidAuthorizationRequest(string IdempotencyKey, string Auth
 /// <param name="CaptureReference">The provider's reference of the capture to refund.</param>
 public sealed record RefundPaymentRequest(string IdempotencyKey, decimal Amount, string CaptureReference);
 
+/// <param name="IdempotencyKey">{EscrowPaymentId}:payout-{attempt} (spec section 5, D-099).</param>
+/// <param name="Amount">The net amount the contractor receives (released amount minus the platform fee, D-100).</param>
+/// <param name="ContractorProfileId">Who is paid. A real provider needs the contractor's payout account (Phase 5, D-101).</param>
+public sealed record PayoutRequest(string IdempotencyKey, decimal Amount, Guid ContractorProfileId);
+
 public enum PaymentOperationStatus
 {
     /// <summary>The operation with this key was carried out (money held, taken, released or returned).</summary>
@@ -77,6 +82,9 @@ public interface IPaymentGateway
 
     /// <summary>Returns a captured amount to the customer: row 2.8 RefundEscrowInFull (spec section 12), used early by D-091.</summary>
     Task<PaymentGatewayResult> RefundAsync(RefundPaymentRequest request, CancellationToken cancellationToken);
+
+    /// <summary>Pays the contractor the net amount of a released escrow: row 2.25 PayoutContractor (spec section 12, D-101).</summary>
+    Task<PaymentGatewayResult> PayoutAsync(PayoutRequest request, CancellationToken cancellationToken);
 
     /// <summary>
     /// Asks the provider what happened to the operation with this idempotency key, without repeating it (D-086, owner

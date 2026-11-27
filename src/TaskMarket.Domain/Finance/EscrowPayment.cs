@@ -52,6 +52,12 @@ public enum EscrowPaymentStatus
 
     /// <summary>EscrowRefundFailed: the refund was declined or never answered; an Admin follows up. Terminal.</summary>
     RefundFailed = 13,
+
+    /// <summary>
+    /// EscrowReleased (row 2.24): the work was approved and the money now belongs to the contractor; the Payout pays it out
+    /// (D-098). Terminal: no new attempt, void or refund.
+    /// </summary>
+    Released = 14,
 }
 
 /// <summary>What a gateway call with an unknown outcome leads to (D-073).</summary>
@@ -116,6 +122,7 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     public DateTime? FundedAtUtc { get; private set; }
     public DateTime? VoidedAtUtc { get; private set; }
     public DateTime? RefundedAtUtc { get; private set; }
+    public DateTime? ReleasedAtUtc { get; private set; }
 
     /// <summary>When the capture started waiting for confirmation (D-086); the 3-day limit counts from here.</summary>
     public DateTime? ConfirmationStartedAtUtc { get; private set; }
@@ -223,6 +230,9 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
             case EscrowPaymentStatus.Refunded:
             case EscrowPaymentStatus.RefundFailed:
                 return DomainErrors.EscrowPayment.Closed;
+
+            case EscrowPaymentStatus.Released:
+                return DomainErrors.EscrowPayment.AlreadyReleased;
 
             default:
                 return DomainErrors.EscrowPayment.AlreadyAuthorized;
@@ -547,6 +557,40 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
 
         FailVoid(VoidOutcomeUnknownCode, outcomeUnknown: true, nowUtc);
         return GatewayRetryDecision.GaveUp;
+    }
+
+    /// <summary>
+    /// 2.24 System ReleaseEscrowFunds -> EscrowReleased (sent by P19 after the work was approved, D-098). The escrow is the
+    /// source of truth (D-089): it must belong to <paramref name="jobContractId"/>, be Funded, not need an Admin, and hold
+    /// exactly <paramref name="contractPrice"/>. Already released: does nothing. No gateway call: the money stays with the
+    /// provider until PayoutContractor pays the contractor.
+    /// </summary>
+    public ErrorOr<Success> Release(Guid jobContractId, decimal contractPrice, DateTime nowUtc)
+    {
+        if (JobContractId != jobContractId)
+        {
+            return DomainErrors.EscrowPayment.OfAnotherContract;
+        }
+
+        if (Status == EscrowPaymentStatus.Released)
+        {
+            return Result.Success;
+        }
+
+        if (Status != EscrowPaymentStatus.Funded || NeedsAdmin)
+        {
+            return DomainErrors.EscrowPayment.NotFunded;
+        }
+
+        if (Amount != contractPrice)
+        {
+            return DomainErrors.EscrowPayment.AmountMismatch;
+        }
+
+        Status = EscrowPaymentStatus.Released;
+        ReleasedAtUtc = nowUtc;
+        AddDomainEvent(new EscrowReleased(Id, JobContractId, CustomerAccountId, Amount) { OccurredOnUtc = nowUtc });
+        return Result.Success;
     }
 
     private void MarkFunded(string gatewayReference, DateTime nowUtc)

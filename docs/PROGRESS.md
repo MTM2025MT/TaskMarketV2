@@ -15,11 +15,11 @@ _Last updated: 2026-11-27_
 | Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | **Done.** Owner review 2026-11-19 applied (D-073, D-079, D-083, D-086…D-090) | PR #7, merge commit `858fa3e` (`840b58c`, `5147a0d`, `9528173`, `cb526c2`, `8079338`; review: `6a43900`, `b931871`, `3cee482`, `84e301f`) |
 | Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
 | Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | PR #10, merge commit `08dc87f` (`0e79443`, `0bfa4a6`, `e349b15`, `7e8ebbf`) |
-| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069) | Review document approved 2026-11-27 ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)); build next on branch `phase-3b` | |
+| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Built**, waits for the owner's review ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | branch `phase-3b` (`a34c436` review document; build commit and PR in the PR) |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests: 203 domain + 165 integration, green locally (Phase 2 ended at 130 + 73).
+Tests: 252 domain + 193 integration, green locally (Phase 3a ended at 203 + 165, Phase 2 at 130 + 73).
 
 ## What was built
 
@@ -117,6 +117,23 @@ Tests: 203 domain + 165 integration, green locally (Phase 2 ended at 130 + 73).
   and picks up an authorization left in flight for more than an hour.
 - Tests for every branch, including "gateway down then back" and "job is tomorrow and the authorization never answers".
 
+**Phase 3b** (decisions D-095 … D-108, migration `Phase3bWorkAndPayout`; plan and test map in
+[PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md))
+- Domain: `JobContract` gets WorkStarted / WorkCompleted / WorkApproved, `AutoApproveAtUtc`, `RevisionCount` and the methods for
+  rows 2.13–2.17; `EscrowPayment.Release` → `Released` (terminal); new aggregates `Payout` (fee, attempts, retries, NeedsAdmin)
+  and `Review`; `TaskItem` gets `Completed` (D-107). `MarkContractFunded` no longer alerts after work started (D-104).
+- Application: user commands StartWork, CompleteWork, ApproveWork, RequestRevision, ReviewContractor, ReviewCustomer; System
+  commands AutoApproveWork (2.16), ReleaseEscrowFunds (2.24), PayoutContractor (2.25), MarkTaskCompleted (D-107); policies
+  P16 `AutoApproveWorkPolicy` (timer), P19 `ReleaseEscrowFundsPolicy`, P20 `PayoutContractorPolicy`, `MarkTaskCompletedPolicy`;
+  `IPaymentGateway.PayoutAsync`; emails for start, completion, revision, approval, payout and final payout failure (D-106).
+- Infrastructure: `Payouts` and `Reviews` tables (unique per escrow / per side), fake payout outcome, rating and past jobs in
+  the contractor read models (D-103), payout and reviews in the contract read model (D-108), reconciliation pairs for the new
+  states (D-105).
+- Done for Phase 3 (spec §13): "a task goes from draft to review with no manual database edits, using the fake gateway" is
+  the end-to-end test `Done_a_task_goes_from_draft_to_both_reviews_with_no_database_edits`. The real app was started once with
+  Hangfire on a throwaway database: every migration applied, the six new routes are in OpenAPI, the dashboard answers. The
+  flow itself was not clicked through in the real app (that needs the Admin password from user-secrets).
+
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
   `dotnet format --verify-no-changes` → domain tests → integration tests against a SQL Server 2022 service
@@ -128,8 +145,9 @@ Tests: 203 domain + 165 integration, green locally (Phase 2 ended at 130 + 73).
 
 System commands (SendVerificationToken, ActivateContractor, ExpireDirectOffer, MatchContractors, RejectOtherBids,
 CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel, CaptureEscrowFunds, CancelHire, MarkContractFunded,
-VoidAuthorization, ReconcileEscrowFunding, ConfirmEscrowCapture, ConfirmEscrowAuthorization, RefundEscrowInFull) are never exposed; a test checks that no write route can set a contract to
-Funded. List endpoints take
+VoidAuthorization, ReconcileEscrowFunding, ConfirmEscrowCapture, ConfirmEscrowAuthorization, RefundEscrowInFull,
+AutoApproveWork, ReleaseEscrowFunds, PayoutContractor, MarkTaskCompleted) are never exposed; a test checks that no write route
+can fund, release or pay out. List endpoints take
 `?page=&pageSize=` (max 100).
 
 | Method | Route | Auth | Spec row |
@@ -174,7 +192,13 @@ Funded. List endpoints take
 | POST | `/api/chats/{id}/messages` | participant | 1.24 SendMessage |
 | POST | `/api/chats/{id}/messages/{messageId}/read` | recipient | 1.25 MarkMessageAsRead |
 | POST | `/api/job-contracts/{id}/authorize-payment` | Customer (of the contract) | 2.1 AuthorizePaymentMethod; body `paymentMethodToken`; 200, 409 if declined, 503 if the provider gave no result |
-| GET | `/api/job-contracts/{id}` | customer or contractor of the contract | read model "Contract status, scheduled date, escrow state" (status `AwaitingPayment`, `Funded` or `HireCancelled`) |
+| GET | `/api/job-contracts/{id}` | customer or contractor of the contract | read model "Contract status, scheduled date, escrow state": status, work times, revision count, escrow, reviews; payout for the contractor only (D-108) |
+| POST | `/api/job-contracts/{id}/start-work` | Contractor (of the contract) | 2.13 StartWork; 204, 409 `JobContract.NotFunded` |
+| POST | `/api/job-contracts/{id}/complete-work` | Contractor (of the contract) | 2.14 CompleteWork; starts the P16 timer |
+| POST | `/api/job-contracts/{id}/approve-work` | Customer (of the contract) | 2.15 ApproveWork; release, payout and task Completed follow |
+| POST | `/api/job-contracts/{id}/request-revision` | Customer (of the contract) | 2.17 RequestRevision; 409 `JobContract.RevisionLimitReached` after `MaxRevisions` |
+| POST | `/api/job-contracts/{id}/review-contractor` | Customer (of the contract) | 2.26 ReviewContractor; body `rating` (1–5), `comment` |
+| POST | `/api/job-contracts/{id}/review-customer` | Contractor (of the contract) | 2.27 ReviewCustomer; same body |
 | GET | `/api/job-contracts/mine` | any logged-in user | read: my contracts, as customer or contractor |
 
 Development only: `/swagger`, `/openapi/v1.json`, `/hangfire`.
@@ -224,6 +248,11 @@ dotnet run --project src/TaskMarket.Api --launch-profile http
   start in Production with the fake unless `Payments:Fake:AllowInProduction` is true (D-082).
 - After authorizing, the capture runs through the outbox (up to about 10 seconds), then the contract becomes `Funded`;
   read `GET /api/job-contracts/{id}`.
+- Work: the contractor calls `start-work`, then `complete-work`; the customer calls `approve-work` (or `request-revision`, at most
+  `Marketplace:MaxRevisions` = 3 times). Without an answer the work is approved after `Marketplace:AutoApproveAfter` (48 h).
+  Release and payout then run through the outbox; the contractor sees fee and net in `payout` on the contract. To simulate a
+  payout problem set `Payments:Fake:PayoutOutcome` (`Succeed`, `Decline`, `Unavailable`, `SucceedButResponseLost`,
+  `SucceedButNeverAnswer`). Payout retries use `Marketplace:PaymentRetryDelay` and `Marketplace:PayoutMaxRetries` (3).
 - Payment settings not in spec §10: `Marketplace:PaymentRetryDelay` (1 minute), `Marketplace:PaymentMaxRetries` (30),
   `Marketplace:PaymentConfirmationCutoff` (6 hours), `Marketplace:PaymentConfirmationMaxDuration` (3 days),
   `Payments:Confirmation:Cron` (`0 * * * *`, UTC), `Payments:Reconciliation:Cron` (`0 3 * * *`, UTC) and
@@ -251,12 +280,11 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. No Phase 3a decision is waiting for review (D-094 approved after the third review).
-2. Phase 3b (D-069): build STEP 2 on branch `phase-3b` exactly as approved in [PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)
-   (decisions D-095 … D-108 go into DECISIONS.md with the build). Rows 2.13–2.17 and 2.24–2.27, policies P16, P19, P20, the review
-   `Comment`, `RatingAvg` and `ReviewCount`, and past jobs in the contractor read models (D-048). StartWork checks
-   `JobContract.Status`; release and payout check the EscrowPayment state (D-089); the reconciliation pairs must be
-   extended to the new states (D-087).
+1. Owner review of the Phase 3b PR: D-095 … D-108 and the assumptions marked in DECISIONS.md (D-099, D-100, D-102, D-103);
+   D-107 is a ⚠ spec conflict requested by the owner.
+2. Phase 4 (spec §13), only when the owner starts it: rows 2.4–2.12 and 2.18–2.23, P12–P15, P17, P18, P21, P22, and
+   the Admin endpoints for disputes and for payouts / escrows with `NeedsAdmin`. P19 then also listens to
+   DisputeResolvedForContractor and P20 to EscrowSplit.
 
 ## Open items
 
@@ -269,6 +297,11 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
 - Phase 3a: an escrow with `NeedsAdmin` (authorization or capture unconfirmed after 3 days, failed void, failed refund) can
   only be fixed in the database for now; Admin payment endpoints come with Phase 4 (D-086, D-088, D-094).
+- Phase 3b: a payout with `NeedsAdmin` (refused or unanswered after `PayoutMaxRetries`) can only be fixed in the database for
+  now; the read model "Payouts needing Admin" and its endpoint come with Phase 4 (§11, §13).
+- Phase 3b: AutoApproveWork timers are not cancelled after approval or a revision; they do nothing when they fire (D-096),
+  like P4/P6.
+- Phase 3b: the customer's rating (reviews written by contractors) has no read model yet (D-103).
 - **Phase 5 (real gateway):** besides asking `GetOperationStatusAsync` every hour, handle the provider's webhooks to learn
   payment results (authorization, capture, void, refund) as soon as they are known (D-086, D-092, D-094).
 - Phase 3a: contracts hired before migration `Phase3aPayments` have no P10 timer (D-076); recreate the local database.
@@ -276,8 +309,6 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
   and emails for now.
 - **Phase 4:** inactive account state for `account_valid = false` (spec §2), together with suspension (D-065).
 - Phase 2: verification documents are URLs only; no upload/storage (like task photos).
-- **Phase 3b (do not build before Phase 3b):** optional `Comment` on reviews (rows 2.26, 2.27); `RatingAvg` and
-  `ReviewCount` on the contractor (ContractorProfile or a read model) and in the contractor read models (D-048).
 - Phase 2: P4/P6 timers are not cancelled when the state moves on (they no-op when they fire); Hangfire keeps one
   scheduled job per offer / bidding round.
 - Phase 2: emails are plain notices without links (frontend URLs come with the frontend).

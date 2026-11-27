@@ -4,6 +4,14 @@ using TaskMarket.Domain.Finance;
 
 namespace TaskMarket.Infrastructure.Persistence.Repositories;
 
+internal sealed class PayoutRepository(AppDbContext dbContext) : IPayoutRepository
+{
+    public Task<Payout?> GetByEscrowPaymentIdAsync(Guid escrowPaymentId, CancellationToken cancellationToken) =>
+        dbContext.Payouts.FirstOrDefaultAsync(x => x.EscrowPaymentId == escrowPaymentId, cancellationToken);
+
+    public void Add(Payout payout) => dbContext.Payouts.Add(payout);
+}
+
 internal sealed class EscrowPaymentRepository(AppDbContext dbContext) : IEscrowPaymentRepository
 {
     public Task<EscrowPayment?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>

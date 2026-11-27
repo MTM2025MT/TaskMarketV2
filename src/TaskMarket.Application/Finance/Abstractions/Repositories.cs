@@ -21,6 +21,14 @@ public interface IEscrowPaymentRepository
         DateTime authorizationInFlightBeforeUtc, CancellationToken cancellationToken);
 }
 
+public interface IPayoutRepository
+{
+    /// <summary>An escrow payment has at most one payout (D-099; also a unique index).</summary>
+    Task<Payout?> GetByEscrowPaymentIdAsync(Guid escrowPaymentId, CancellationToken cancellationToken);
+
+    void Add(Payout payout);
+}
+
 /// <param name="IsCapture">True: ConfirmEscrowCapture. False: ConfirmEscrowAuthorization.</param>
 public sealed record PendingPaymentConfirmation(Guid EscrowPaymentId, bool IsCapture);
 
@@ -28,9 +36,10 @@ public sealed record PendingPaymentConfirmation(Guid EscrowPaymentId, bool IsCap
 public interface IEscrowReconciliationReader
 {
     /// <summary>
-    /// Every contract and escrow that disagree: a Funded contract without a Funded escrow of the contract price, a Funded
-    /// escrow (funded before <paramref name="settledBeforeUtc"/>) whose contract is not Funded, and a capture, void or
-    /// refund still in progress since before <paramref name="settledBeforeUtc"/>.
+    /// Every contract and escrow that disagree: a funded contract (Funded, WorkStarted, WorkCompleted) without a Funded escrow
+    /// of the contract price; an approved contract without a Released escrow of the contract price (after the grace period);
+    /// a Funded or Released escrow whose contract is in another state; a Released escrow without a finished payout; and a
+    /// capture, void, refund or payout still in progress since before <paramref name="settledBeforeUtc"/> (D-087, D-105).
     /// </summary>
     Task<IReadOnlyList<PaymentProblem>> FindMismatchesAsync(DateTime settledBeforeUtc, CancellationToken cancellationToken);
 }

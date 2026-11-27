@@ -17,6 +17,9 @@ public enum TaskItemStatus
 
     /// <summary>Cancelled by the customer before anybody was hired (D-051). Terminal.</summary>
     Cancelled = 6,
+
+    /// <summary>The hired contractor's work was approved (D-107, owner decision; not in spec section 7). Terminal.</summary>
+    Completed = 7,
 }
 
 /// <summary>
@@ -81,6 +84,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
 
     public Guid? JobContractId { get; private set; }
     public DateTime? CancelledAtUtc { get; private set; }
+    public DateTime? CompletedAtUtc { get; private set; }
 
     private TaskItem() { } // EF Core
 
@@ -272,6 +276,24 @@ public sealed class TaskItem : AggregateRoot<Guid>
         BiddingEndsAtUtc = null;
         JobContractId = null;
         AddDomainEvent(new TaskReturnedToDraft(Id) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// System MarkTaskCompleted -> TaskCompleted (D-107, owner decision; not in spec section 7), sent by the policy on
+    /// WorkApproved / WorkAutoApproved. Only an Assigned task whose contract is <paramref name="jobContractId"/> becomes
+    /// Completed; otherwise (already Completed, or another contract) it does nothing (D-041).
+    /// </summary>
+    public ErrorOr<Success> MarkCompleted(Guid jobContractId, DateTime nowUtc)
+    {
+        if (Status != TaskItemStatus.Assigned || JobContractId != jobContractId)
+        {
+            return Result.Success;
+        }
+
+        Status = TaskItemStatus.Completed;
+        CompletedAtUtc = nowUtc;
+        AddDomainEvent(new TaskCompleted(Id, jobContractId, CustomerAccountId) { OccurredOnUtc = nowUtc });
         return Result.Success;
     }
 

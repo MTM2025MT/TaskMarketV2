@@ -85,6 +85,25 @@ public sealed class TestPaymentGateway(FakePaymentGateway inner) : IPaymentGatew
     public Task<PaymentGatewayResult> RefundAsync(RefundPaymentRequest request, CancellationToken cancellationToken) =>
         inner.RefundAsync(request, cancellationToken);
 
+    /// <summary>
+    /// Answers for the next payout calls, used before the fake: lets a test decline one attempt and let the next succeed
+    /// inside one outbox run. Each overridden call is recorded in <see cref="OverriddenPayoutKeys"/>.
+    /// </summary>
+    public ConcurrentQueue<PaymentGatewayResult> NextPayoutResults { get; } = new();
+
+    public ConcurrentQueue<string> OverriddenPayoutKeys { get; } = new();
+
+    public Task<PaymentGatewayResult> PayoutAsync(PayoutRequest request, CancellationToken cancellationToken)
+    {
+        if (!NextPayoutResults.TryDequeue(out var result))
+        {
+            return inner.PayoutAsync(request, cancellationToken);
+        }
+
+        OverriddenPayoutKeys.Enqueue(request.IdempotencyKey);
+        return Task.FromResult(result);
+    }
+
     public Task<PaymentOperationStatusResult> GetOperationStatusAsync(string idempotencyKey, CancellationToken cancellationToken) =>
         inner.GetOperationStatusAsync(idempotencyKey, cancellationToken);
 

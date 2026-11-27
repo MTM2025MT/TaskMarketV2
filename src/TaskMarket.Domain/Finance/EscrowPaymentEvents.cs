@@ -95,3 +95,10 @@ public sealed record AuthorizationVoidFailed(
     int AuthorizationAttempt,
     string FailureCode,
     bool OutcomeUnknown) : DomainEvent;
+
+/// <summary>2.24 ReleaseEscrowFunds (triggers P20): the money now belongs to the contractor (D-098).</summary>
+public sealed record EscrowReleased(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    decimal Amount) : DomainEvent;

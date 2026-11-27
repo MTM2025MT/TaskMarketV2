@@ -256,6 +256,56 @@ public static class DomainErrors
 
         public static readonly Error FundedAmountMismatch =
             Error.Conflict("JobContract.FundedAmountMismatch", "The amount held in escrow does not equal the contract price.");
+
+        public static readonly Error NotContractor =
+            Error.Forbidden("JobContract.NotContractor", "Only the contractor of this contract can do this.");
+
+        public static readonly Error NotFunded =
+            Error.Conflict("JobContract.NotFunded", "Work can only start after the payment is held in escrow.");
+
+        public static readonly Error WorkAlreadyStarted =
+            Error.Conflict("JobContract.WorkAlreadyStarted", "Work on this contract has already started.");
+
+        public static readonly Error WorkNotStarted =
+            Error.Conflict("JobContract.WorkNotStarted", "Work on this contract is not in progress.");
+
+        public static readonly Error WorkNotCompleted =
+            Error.Conflict("JobContract.WorkNotCompleted", "The work is not waiting for the customer's approval.");
+
+        public static readonly Error RevisionLimitReached =
+            Error.Conflict("JobContract.RevisionLimitReached",
+                "The maximum number of revisions was reached. The work can now only be approved.");
+
+        public static readonly Error WorkNotApproved =
+            Error.Conflict("JobContract.WorkNotApproved", "The work of this contract is not approved.");
+    }
+
+    public static class Review
+    {
+        public static readonly Error InvalidRating =
+            Error.Validation("Review.InvalidRating", "The rating must be from 1 to 5.");
+
+        public static readonly Error CommentTooLong =
+            Error.Validation("Review.CommentTooLong",
+                $"The comment can have at most {TaskMarket.Domain.Execution.Review.MaxCommentLength} characters.");
+
+        public static readonly Error WorkNotApproved =
+            Error.Conflict("Review.WorkNotApproved", "A review is only possible after the work is approved.");
+
+        public static readonly Error EscrowNotReleased =
+            Error.Conflict("Review.EscrowNotReleased", "A review is only possible after the payment is released to the contractor.");
+
+        public static readonly Error AlreadyReviewed =
+            Error.Conflict("Review.AlreadyReviewed", "You have already reviewed this contract.");
+    }
+
+    public static class Payout
+    {
+        public static readonly Error AmountMustBePositive =
+            Error.Validation("Payout.AmountMustBePositive", "The payout amount must be greater than 0.");
+
+        public static readonly Error InvalidFeePercent =
+            Error.Validation("Payout.InvalidFeePercent", "The platform fee percent must be from 0 to 100.");
     }
 
     public static class EscrowPayment
@@ -292,5 +342,17 @@ public static class DomainErrors
 
         public static readonly Error Closed =
             Error.Conflict("EscrowPayment.Closed", "This payment is closed because the hire was cancelled.");
+
+        public static readonly Error AlreadyReleased =
+            Error.Conflict("EscrowPayment.AlreadyReleased", "The money of this payment was already released to the contractor.");
+
+        public static readonly Error NotFunded =
+            Error.Conflict("EscrowPayment.NotFunded", "The escrow payment is not funded, so it cannot be released.");
+
+        public static readonly Error OfAnotherContract =
+            Error.Conflict("EscrowPayment.OfAnotherContract", "The escrow payment belongs to another contract.");
+
+        public static readonly Error AmountMismatch =
+            Error.Conflict("EscrowPayment.AmountMismatch", "The amount held in escrow does not equal the contract price.");
     }
 }
