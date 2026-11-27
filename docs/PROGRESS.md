@@ -2,7 +2,7 @@
 
 Source of truth: [TaskMarket-BUILD-SPEC.md](TaskMarket-BUILD-SPEC.md). Decisions not in the spec: [DECISIONS.md](DECISIONS.md).
 
-_Last updated: 2026-11-19_
+_Last updated: 2026-11-27_
 
 ## Status
 
@@ -15,7 +15,7 @@ _Last updated: 2026-11-19_
 | Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | **Done.** Owner review 2026-11-19 applied (D-073, D-079, D-083, D-086…D-090) | PR #7, merge commit `858fa3e` (`840b58c`, `5147a0d`, `9528173`, `cb526c2`, `8079338`; review: `6a43900`, `b931871`, `3cee482`, `84e301f`) |
 | Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
 | Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | PR #10, merge commit `08dc87f` (`0e79443`, `0bfa4a6`, `e349b15`, `7e8ebbf`) |
-| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069) | Not started; waits for the owner | |
+| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069) | Review document approved 2026-11-27 ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)); build next on branch `phase-3b` | |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
@@ -252,7 +252,8 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 ## Next
 
 1. No Phase 3a decision is waiting for review (D-094 approved after the third review).
-2. Phase 3b (D-069), only when the owner starts it: rows 2.13–2.17 and 2.24–2.27, policies P16, P19, P20, the review
+2. Phase 3b (D-069): build STEP 2 on branch `phase-3b` exactly as approved in [PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)
+   (decisions D-095 … D-108 go into DECISIONS.md with the build). Rows 2.13–2.17 and 2.24–2.27, policies P16, P19, P20, the review
    `Comment`, `RatingAvg` and `ReviewCount`, and past jobs in the contractor read models (D-048). StartWork checks
    `JobContract.Status`; release and payout check the EscrowPayment state (D-089); the reconciliation pairs must be
    extended to the new states (D-087).
