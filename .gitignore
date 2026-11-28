@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 
 # Local dev email pickup folder (MailKit sender without SMTP host)
 **/App_Data/
+
+# Archives (never committed)
+*.zip

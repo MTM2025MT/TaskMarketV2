@@ -2,7 +2,7 @@
 
 Source of truth: [TaskMarket-BUILD-SPEC.md](TaskMarket-BUILD-SPEC.md). Decisions not in the spec: [DECISIONS.md](DECISIONS.md).
 
-_Last updated: 2026-11-27_
+_Last updated: 2026-11-28_
 
 ## Status
 
@@ -15,7 +15,7 @@ _Last updated: 2026-11-27_
 | Phase 3a – Payment gateway, escrow funding, cancel hire (rows 2.1–2.3, P10, P11; D-069) | **Done.** Owner review 2026-11-19 applied (D-073, D-079, D-083, D-086…D-090) | PR #7, merge commit `858fa3e` (`840b58c`, `5147a0d`, `9528173`, `cb526c2`, `8079338`; review: `6a43900`, `b931871`, `3cee482`, `84e301f`) |
 | Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
 | Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | PR #10, merge commit `08dc87f` (`0e79443`, `0bfa4a6`, `e349b15`, `7e8ebbf`) |
-| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Built**, waits for the owner's review ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | PR #13, branch `phase-3b` (`a34c436` review document, `b936e57` build) |
+| Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Done.** Assumptions D-099…D-108 approved 2026-11-28 ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | PR #13, merge commit `f6ee2c7` (`a34c436` review document, `b936e57` build, `12bce7f`) |
 | Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
@@ -280,8 +280,7 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. Owner review of the Phase 3b PR: D-095 … D-108 and the assumptions marked in DECISIONS.md (D-099, D-100, D-102, D-103);
-   D-107 is a ⚠ spec conflict requested by the owner.
+1. No Phase 3b decision is waiting for review (D-099 … D-108 approved 2026-11-28).
 2. Phase 4 (spec §13), only when the owner starts it: rows 2.4–2.12 and 2.18–2.23, P12–P15, P17, P18, P21, P22, and
    the Admin endpoints for disputes and for payouts / escrows with `NeedsAdmin`. P19 then also listens to
    DisputeResolvedForContractor and P20 to EscrowSplit.

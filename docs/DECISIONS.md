@@ -675,7 +675,7 @@ owner).
 
 Planned in [PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md), approved by the owner on 2026-11-27 with one change (D-107), and built
 the same day. The owner asked for no questions during the build; choices made without asking are marked **Assumption** and
-listed in the Phase 3b report.
+listed in the Phase 3b report. The owner approved every assumption (D-099 to D-108) on 2026-11-28 and merged PR #13.
 
 **D-095 · 2026-11-27 · JobContract statuses WorkStarted, WorkCompleted, WorkApproved**
 Reason: §7 names events, not statuses. StartWork: Funded → WorkStarted; CompleteWork: WorkStarted → WorkCompleted;
@@ -714,6 +714,7 @@ D-088), saying whether money may have moved. After "no answer" a new key is neve
 **Assumption:** `PayoutMaxRetries` also limits the no-answer retries (the owner's instruction), so a payout gives up after
 about 3 minutes of gateway silence, where a capture allows 30 retries (D-073). There is no confirmation job for payouts (owner:
 no new big mechanism); the Admin checks the provider.
+**✅ Approved by owner, 2026-11-28.**
 
 **D-100 · 2026-11-27 · Platform fee rounding**
 Reason: §15 money is decimal(18,2). Fee = round(gross × PlatformFeePercent / 100, 2, half away from zero); net = gross − fee,
@@ -721,11 +722,13 @@ so fee + net always equal the released amount. The percent is read when the Payo
 (`decimal(5,2)`), so a later configuration change does not change a payout in progress. Tested: 100.00 → 10.00/90.00,
 0.05 → 0.01/0.04, 0.15 → 0.02/0.13, 33.33 → 3.33/30.00, 99.99 at 12.5 % → 12.50/87.49.
 **Assumption:** halves are rounded up (in the platform's favour), and the percent is fixed at payout, not at hire.
+**✅ Approved by owner, 2026-11-28.**
 
 **D-101 · 2026-11-27 · `IPaymentGateway.PayoutAsync(PayoutRequest(key, netAmount, contractorProfileId))`**
 Reason: §12 lists PayoutContractor as a gateway call. The contractor has no payout account yet, so the profile id stands for
 the destination until a real provider (Phase 5). `FakePaymentGateway` gets `Payments:Fake:PayoutOutcome` (default `Succeed`;
 also `Decline`, `Unavailable`, `SucceedButResponseLost`, `SucceedButNeverAnswer`), operation name `payout`.
+**✅ Approved by owner, 2026-11-28.**
 
 **D-102 · 2026-11-27 · Review rules**
 Reason: §9 "only after EscrowReleased", owner "only after the work is approved". A review needs both: contract WorkApproved
@@ -735,6 +738,7 @@ Reason: §9 "only after EscrowReleased", owner "only after the work is approved"
 optional comment, trimmed, max 1000 characters. Routes `POST /api/job-contracts/{id}/review-contractor` (Customer) and
 `/review-customer` (Contractor).
 **Assumption:** comment max 1000 characters; reviews cannot be changed or deleted.
+**✅ Approved by owner, 2026-11-28.**
 
 **D-103 · 2026-11-27 · Rating, review count and past jobs are computed in the read model**
 Reason: closes D-048 with nothing to keep in sync. Rating = average of the customers' ratings of the contractor (2 decimals,
@@ -743,22 +747,26 @@ contracts with the task title and approval time, newest first, at most 20. Shown
 public profile". Index `IX_Reviews_ContractorProfileId_Side` (includes Rating).
 **Assumption:** the customer's rating (reviews written by contractors) is stored and shown on the contract, but not in any
 list, because §11 has no read model for it. Past jobs are limited to 20.
+**✅ Approved by owner, 2026-11-28.**
 
 **D-104 · 2026-11-27 · MarkContractFunded does nothing once the contract is past Funded**
 Reason: a repeated or late EscrowFunded (outbox retry) after StartWork used to look like "not AwaitingPayment" and would have
 emailed the Admins by mistake. `JobContract.MarkFunded` now succeeds without change for Funded, WorkStarted, WorkCompleted and
 WorkApproved.
+**✅ Approved by owner, 2026-11-28.**
 
 **D-105 · 2026-11-27 · Daily reconciliation extended to the Phase 3b states**
 Reason: D-087. Reported to the Admins: a Funded / WorkStarted / WorkCompleted contract without a Funded escrow of the price; a
 WorkApproved contract without a Released escrow of the price (a Funded one only after the grace period); a Funded escrow
 whose contract is not funded or approved; a Released escrow whose contract is not WorkApproved; a Released escrow without a
 payout of its amount after the grace period; a payout `Paying` or `Declined` with no change for the grace period.
+**✅ Approved by owner, 2026-11-28.**
 
 **D-106 · 2026-11-27 · Work and payout emails**
 Reason: §12 asks for notices on completion. WorkStarted → customer; WorkCompleted → customer, with the auto-approve time;
 RevisionRequested → contractor; WorkApproved / WorkAutoApproved → contractor; ContractorPaidOut → contractor (net and fee,
 read from the Payout); a final ContractorPayoutFailed → every Admin (D-088). Delivery is at-least-once (D-046).
+**✅ Approved by owner, 2026-11-28.**
 
 **D-107 · 2026-11-27 · Task status Completed**
 Reason: owner decision on the review document. `TaskItemStatus.Completed` (terminal, `CompletedAtUtc`).
@@ -768,9 +776,11 @@ Completed or not Assigned to that contract, or when that contract is not WorkApp
 ReturnTaskToDraft does). A Completed task cannot be published, offered, cancelled, hired or returned to draft (the existing
 status checks refuse it).
 **⚠ Spec conflict:** the status, the command, the event and the policy are not in §7 and §8 (requested by the owner).
+**✅ Approved by owner, 2026-11-28.**
 
 **D-108 · 2026-11-27 · Contract read model for Phase 3b**
 Reason: §11 "Contract status, scheduled date, escrow state" is used before StartWork and ApproveWork. `JobContractDto` gains the
 work times, `autoApproveAtUtc`, `revisionCount`, `approvedAtUtc`, `approvedAutomatically`, `reviews` (both sides, seen by both)
 and `payout` (status, gross, fee percent, fee, net, attempt, paid time). The payout is shown to the contractor only: the fee is
 the contractor's business. The contractor now sees the escrow as `Pending`, `Funded` or `Released` (D-080).
+**✅ Approved by owner, 2026-11-28.**
