@@ -36,3 +36,11 @@ internal sealed class EscrowPaymentRepository(AppDbContext dbContext) : IEscrowP
             .Select(x => new PendingPaymentConfirmation(x.Id, x.Status == EscrowPaymentStatus.AwaitingConfirmation))
             .ToListAsync(cancellationToken);
 }
+
+internal sealed class CustomerWalletRepository(AppDbContext dbContext) : ICustomerWalletRepository
+{
+    public Task<CustomerWallet?> GetByCustomerAsync(Guid customerAccountId, CancellationToken cancellationToken) =>
+        dbContext.CustomerWallets.FirstOrDefaultAsync(x => x.CustomerAccountId == customerAccountId, cancellationToken);
+
+    public void Add(CustomerWallet wallet) => dbContext.CustomerWallets.Add(wallet);
+}

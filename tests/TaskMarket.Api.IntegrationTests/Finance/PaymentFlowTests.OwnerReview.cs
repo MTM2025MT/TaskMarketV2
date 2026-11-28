@@ -153,6 +153,11 @@ public sealed partial class PaymentFlowTests
         writeRoutes.ShouldNotContain(r => r.Contains("release", StringComparison.OrdinalIgnoreCase));
         writeRoutes.ShouldNotContain(r => r.Contains("payout", StringComparison.OrdinalIgnoreCase));
         writeRoutes.ShouldNotContain(r => r.Contains("auto-approve", StringComparison.OrdinalIgnoreCase));
+
+        // Phase 4b: refunds, the no-show and the credit are System commands too.
+        writeRoutes.ShouldNotContain(r => r.Contains("refund", StringComparison.OrdinalIgnoreCase));
+        writeRoutes.ShouldNotContain(r => r.Contains("no-show", StringComparison.OrdinalIgnoreCase));
+        writeRoutes.ShouldNotContain(r => r.Contains("credit", StringComparison.OrdinalIgnoreCase));
         writeRoutes.Where(r => r.Contains("job-contracts", StringComparison.OrdinalIgnoreCase))
             .ShouldBe(
             [
@@ -163,6 +168,8 @@ public sealed partial class PaymentFlowTests
                 "api/job-contracts/{id:guid}/request-revision",
                 "api/job-contracts/{id:guid}/review-contractor",
                 "api/job-contracts/{id:guid}/review-customer",
+                "api/job-contracts/{id:guid}/cancel",
+                "api/job-contracts/{id:guid}/withdraw",
             ],
             ignoreOrder: true);
     }

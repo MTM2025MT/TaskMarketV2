@@ -28,6 +28,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<EscrowPayment> EscrowPayments => Set<EscrowPayment>();
     public DbSet<Payout> Payouts => Set<Payout>();
     public DbSet<PaymentAuditEntry> PaymentAuditEntries => Set<PaymentAuditEntry>();
+    public DbSet<CustomerWallet> CustomerWallets => Set<CustomerWallet>();
     public DbSet<Review> Reviews => Set<Review>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<OutboxMessageConsumer> OutboxMessageConsumers => Set<OutboxMessageConsumer>();

@@ -87,6 +87,8 @@ public static class DependencyInjection
         services.AddScoped<IPayoutRepository, PayoutRepository>();
         services.AddScoped<IPaymentAuditLog, PaymentAuditLog>();
         services.AddScoped<IAdminPaymentReadService, AdminPaymentReadService>();
+        services.AddScoped<ICustomerWalletRepository, CustomerWalletRepository>();
+        services.AddScoped<IWalletReadService, WalletReadService>();
         services.AddScoped<IReviewRepository, ReviewRepository>();
         services.AddScoped<IEscrowReconciliationReader, EscrowReconciliationReader>();
         services.AddScoped<IChatChannelRepository, ChatChannelRepository>();

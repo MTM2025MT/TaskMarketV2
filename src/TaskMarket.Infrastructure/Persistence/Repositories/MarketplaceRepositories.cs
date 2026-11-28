@@ -60,7 +60,7 @@ internal sealed class JobContractRepository(AppDbContext dbContext) : IJobContra
     // Must match JobContract.IsActive.
     public Task<bool> HasActiveForTaskAsync(Guid taskId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.AnyAsync(
-            x => x.TaskId == taskId && x.Status != JobContractStatus.HireCancelled, cancellationToken);
+            x => x.TaskId == taskId && !JobContract.EndedStatuses.Contains(x.Status), cancellationToken);
 
     public void Add(JobContract contract) => dbContext.JobContracts.Add(contract);
 }

@@ -143,7 +143,7 @@ public class JobContractTests
     {
         var contract = Hired();
 
-        contract.MarkFunded(EscrowId, contract.Id, escrowIsFunded: true, 150m, Now.AddMinutes(5)).IsError.ShouldBeFalse();
+        contract.MarkFunded(EscrowId, contract.Id, escrowIsFunded: true, 150m, TimeSpan.FromHours(2), Now.AddMinutes(5)).IsError.ShouldBeFalse();
 
         var evt = contract.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ContractMarkedFunded>();
         evt.JobContractId.ShouldBe(contract.Id);
@@ -160,10 +160,10 @@ public class JobContractTests
     public void Given_funded_contract_When_MarkFunded_again_Then_nothing_happens()
     {
         var contract = Hired();
-        contract.MarkFunded(EscrowId, contract.Id, true, 150m, Now);
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, TimeSpan.FromHours(2), Now);
         contract.ClearDomainEvents();
 
-        contract.MarkFunded(EscrowId, contract.Id, true, 150m, Now.AddHours(1)).IsError.ShouldBeFalse();
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, TimeSpan.FromHours(2), Now.AddHours(1)).IsError.ShouldBeFalse();
 
         contract.DomainEvents.ShouldBeEmpty();
         contract.FundedAtUtc.ShouldBe(Now);
@@ -175,7 +175,7 @@ public class JobContractTests
     {
         var contract = Hired();
 
-        contract.MarkFunded(EscrowId, contract.Id, true, 150m, PaymentDue.AddHours(2)).IsError.ShouldBeFalse();
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, TimeSpan.FromHours(2), PaymentDue.AddHours(2)).IsError.ShouldBeFalse();
 
         contract.Status.ShouldBe(JobContractStatus.Funded);
     }
@@ -185,7 +185,7 @@ public class JobContractTests
     {
         var contract = Hired();
 
-        contract.MarkFunded(EscrowId, Guid.NewGuid(), true, 150m, Now).FirstError
+        contract.MarkFunded(EscrowId, Guid.NewGuid(), true, 150m, TimeSpan.FromHours(2), Now).FirstError
             .ShouldBe(DomainErrors.JobContract.EscrowOfAnotherContract);
         contract.Status.ShouldBe(JobContractStatus.AwaitingPayment);
         contract.DomainEvents.ShouldBeEmpty();
@@ -196,7 +196,7 @@ public class JobContractTests
     {
         var contract = Hired();
 
-        contract.MarkFunded(EscrowId, contract.Id, false, 150m, Now).FirstError.ShouldBe(DomainErrors.JobContract.EscrowNotFunded);
+        contract.MarkFunded(EscrowId, contract.Id, false, 150m, TimeSpan.FromHours(2), Now).FirstError.ShouldBe(DomainErrors.JobContract.EscrowNotFunded);
         contract.Status.ShouldBe(JobContractStatus.AwaitingPayment);
     }
 
@@ -207,7 +207,7 @@ public class JobContractTests
     {
         var contract = Hired();
 
-        contract.MarkFunded(EscrowId, contract.Id, true, amount, Now).FirstError
+        contract.MarkFunded(EscrowId, contract.Id, true, amount, TimeSpan.FromHours(2), Now).FirstError
             .ShouldBe(DomainErrors.JobContract.FundedAmountMismatch);
         contract.Status.ShouldBe(JobContractStatus.AwaitingPayment);
     }
@@ -218,7 +218,7 @@ public class JobContractTests
         var contract = Hired();
         contract.CancelHire(false, PaymentDue);
 
-        contract.MarkFunded(EscrowId, contract.Id, true, 150m, PaymentDue).FirstError
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, TimeSpan.FromHours(2), PaymentDue).FirstError
             .ShouldBe(DomainErrors.JobContract.NotAwaitingPayment);
     }
 
@@ -272,7 +272,7 @@ public class JobContractTests
         early.DomainEvents.ShouldBeEmpty();
 
         var funded = Hired();
-        funded.MarkFunded(EscrowId, funded.Id, true, 150m, Now);
+        funded.MarkFunded(EscrowId, funded.Id, true, 150m, TimeSpan.FromHours(2), Now);
         funded.ClearDomainEvents();
         funded.CancelHireForUnconfirmedPayment(deadline, deadline.AddDays(1));
         funded.Status.ShouldBe(JobContractStatus.Funded);
@@ -283,7 +283,7 @@ public class JobContractTests
     public void Given_funded_contract_When_CancelHire_Then_nothing_happens()
     {
         var contract = Hired();
-        contract.MarkFunded(EscrowId, contract.Id, true, 150m, Now);
+        contract.MarkFunded(EscrowId, contract.Id, true, 150m, TimeSpan.FromHours(2), Now);
         contract.ClearDomainEvents();
 
         contract.CancelHire(escrowFunded: false, PaymentDue.AddHours(1)).IsError.ShouldBeFalse();

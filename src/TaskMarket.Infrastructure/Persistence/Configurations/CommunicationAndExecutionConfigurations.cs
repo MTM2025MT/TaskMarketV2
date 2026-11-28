@@ -63,6 +63,8 @@ internal sealed class JobContractConfiguration : IEntityTypeConfiguration<JobCon
         builder.Ignore(x => x.DomainEvents);
         builder.Ignore(x => x.IsActive);
         builder.Ignore(x => x.IsFundedOrLater);
+        builder.Ignore(x => x.HasEndedWithoutApproval);
+        builder.Ignore(x => x.IsFullRefundDue);
     }
 }
 

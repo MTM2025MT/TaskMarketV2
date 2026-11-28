@@ -64,3 +64,11 @@ public static class PaymentLocks
 {
     public static string ForContract(Guid jobContractId) => $"job-contract-payment:{jobContractId}";
 }
+
+public interface ICustomerWalletRepository
+{
+    /// <summary>A customer has at most one wallet (unique index), with its credits.</summary>
+    Task<CustomerWallet?> GetByCustomerAsync(Guid customerAccountId, CancellationToken cancellationToken);
+
+    void Add(CustomerWallet wallet);
+}

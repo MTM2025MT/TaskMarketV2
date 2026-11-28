@@ -45,3 +45,9 @@ public sealed record TaskCancelledBeforeHire(
     string PreviousStatus,
     Guid? EndedDirectOfferId,
     IReadOnlyList<Guid> AffectedContractorAccountIds) : DomainEvent;
+
+/// <summary>2.11 CloseTask (D-116): the contract ended without approved work; the customer may repost the task.</summary>
+public sealed record TaskClosed(Guid TaskId, Guid JobContractId, Guid CustomerAccountId) : DomainEvent;
+
+/// <summary>2.12 RepostTask (owner choice, D-116): the closed task is a draft again. **Spec conflict:** 2.12 says TaskPublished.</summary>
+public sealed record TaskReposted(Guid TaskId, Guid CustomerAccountId) : DomainEvent;

@@ -139,6 +139,9 @@ public static class DomainErrors
         public static readonly Error NotDraft =
             Error.Conflict("Task.NotDraft", "Only a draft task can be changed, published or offered.");
 
+        public static readonly Error NotClosed =
+            Error.Conflict("Task.NotClosed", "Only a closed task can be reposted.");
+
         public static readonly Error NotOpenForBidding =
             Error.Conflict("Task.NotOpenForBidding", "The task is not open for bidding in this bidding round.");
 
@@ -278,6 +281,10 @@ public static class DomainErrors
 
         public static readonly Error WorkNotApproved =
             Error.Conflict("JobContract.WorkNotApproved", "The work of this contract is not approved.");
+
+        public static readonly Error CannotCancel =
+            Error.Conflict("JobContract.CannotCancel",
+                "A contract can only be cancelled after it is paid and before the work starts.");
     }
 
     public static class Review
@@ -312,6 +319,12 @@ public static class DomainErrors
 
         public static readonly Error NotWaitingForAdmin =
             Error.Conflict("Payout.NotWaitingForAdmin", "This payout does not need an Admin.");
+    }
+
+    public static class CustomerWallet
+    {
+        public static readonly Error AmountMustBePositive =
+            Error.Validation("CustomerWallet.AmountMustBePositive", "A discount credit must be greater than 0.");
     }
 
     public static class EscrowPayment

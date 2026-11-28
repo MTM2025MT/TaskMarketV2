@@ -14,7 +14,8 @@ namespace TaskMarket.Application.Finance.Commands;
 /// <summary>
 /// 2.25 System PayoutContractor (calls the gateway; sent by P20) -> PlatformFeeDeducted + ContractorPaidOut /
 /// ContractorPayoutFailed. Carries the attempt it belongs to and does nothing once the state moved on (D-041).
-/// The first attempt creates the Payout from the released escrow (D-089: only a Released escrow is paid out), with the fee
+/// The first attempt creates the Payout from the escrow (D-089: only a Released escrow, or the contractor's part of a
+/// PartiallyRefunded one, D-118, is paid out), with the fee
 /// of PlatformFeePercent (D-100), and saves it before the gateway is called, so the key exists first. No answer: this same
 /// command is sent again after PaymentRetryDelay, so the retry uses the same key and cannot pay twice. A definite refusal:
 /// ContractorPayoutFailed, and P20 sends the next attempt with a new key. All retries together are limited by
@@ -109,7 +110,7 @@ public sealed class PayoutContractorHandler(
             return DomainErrors.EscrowPayment.NotFound;
         }
 
-        if (payment.Status != EscrowPaymentStatus.Released)
+        if (payment.ContractorPayoutAmount is not { } gross || gross <= 0)
         {
             logger.LogWarning("PayoutContractor ignored for escrow payment {EscrowPaymentId} in status {Status}",
                 payment.Id, payment.Status);
@@ -123,7 +124,7 @@ public sealed class PayoutContractorHandler(
         }
 
         var created = Payout.Create(payment.Id, contract.Id, contract.ContractorProfileId, contract.ContractorAccountId,
-            payment.Amount, options.Value.PlatformFeePercent, clock.UtcNow);
+            gross, options.Value.PlatformFeePercent, clock.UtcNow);
         return created.IsError ? created.Errors : created.Value;
     }
 }

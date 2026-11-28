@@ -120,7 +120,9 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
 
         var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
         await SendIfKnownAsync(contract.CustomerAccountId, "Your payment was refunded",
-            $"Your payment for \"{title}\" was confirmed after the hire had been cancelled, so it has been refunded to you in full.",
+            contract.Status == JobContractStatus.HireCancelled
+                ? $"Your payment for \"{title}\" was confirmed after the hire had been cancelled, so it has been refunded to you in full."
+                : $"Your payment for \"{title}\" has been refunded to you in full.",
             cancellationToken);
     }
 
@@ -249,6 +251,75 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
         await SendIfKnownAsync(payout.ContractorAccountId, "You have been paid",
             $"We sent you {payout.NetAmount:0.00} for \"{title}\" (platform fee {payout.PlatformFee:0.00}).", cancellationToken);
     }
+
+    public async Task NotifyContractNoticeAsync(Guid jobContractId, ContractNotice notice, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        var (customerSubject, customerText, contractorSubject, contractorText) = notice switch
+        {
+            ContractNotice.CancelledByCustomer => (
+                "Your job was cancelled",
+                $"You cancelled \"{title}\". Your payment is returned to you; if you cancelled late, the cancellation fee is kept "
+                + "for the contractor.",
+                "A job was cancelled",
+                $"The customer cancelled \"{title}\". If they cancelled late, you receive the cancellation fee."),
+            ContractNotice.CancelledByContractor => (
+                "Your contractor withdrew",
+                $"The contractor withdrew from \"{title}\". Your payment is refunded in full. The task is closed; you can repost it.",
+                "You withdrew from a job",
+                $"You withdrew from \"{title}\". The customer gets a full refund."),
+            _ => (
+                "Your contractor did not show up",
+                $"The contractor did not start \"{title}\" in time. Your payment is refunded in full and you receive a discount "
+                + "credit. The task is closed; you can repost it.",
+                "You were marked as a no-show",
+                $"You did not start \"{title}\" in time, so it was marked as a no-show and the customer gets a full refund."),
+        };
+
+        await SendIfKnownAsync(contract.CustomerAccountId, customerSubject, customerText, cancellationToken);
+        await SendIfKnownAsync(contract.ContractorAccountId, contractorSubject, contractorText, cancellationToken);
+    }
+
+    public async Task NotifyStartWorkReminderAsync(Guid jobContractId, DateTime noShowAtUtc, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.ContractorAccountId, "Please start the work",
+            $"\"{title}\" is scheduled now. Press Start work when you begin. If the work has not started by "
+            + $"{noShowAtUtc:yyyy-MM-dd HH:mm} UTC, it is marked as a no-show.", cancellationToken);
+    }
+
+    public async Task NotifyEscrowPartiallyRefundedAsync(
+        Guid jobContractId, decimal refundedAmount, decimal fee, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(contract.CustomerAccountId, "Your payment was partly refunded",
+            $"We returned {refundedAmount:0.00} for \"{title}\". The late cancellation fee of {fee:0.00} went to the contractor.",
+            cancellationToken);
+    }
+
+    public Task NotifyDiscountCreditIssuedAsync(
+        Guid customerAccountId, decimal amount, decimal balance, CancellationToken cancellationToken) =>
+        SendIfKnownAsync(customerAccountId, "You received a discount credit",
+            $"We are sorry the contractor did not show up. You received a discount credit of {amount:0.00}; your balance is "
+            + $"{balance:0.00}.", cancellationToken);
 
     private Task<ContractParties?> ContractPartiesAsync(Guid jobContractId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.AsNoTracking()

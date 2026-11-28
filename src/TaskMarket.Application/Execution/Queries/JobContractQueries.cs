@@ -15,7 +15,10 @@ public sealed record EscrowStateDto(
     string? LastFailureCode,
     DateTime? AuthorizedAtUtc,
     DateTime? FundedAtUtc,
-    DateTime? ReleasedAtUtc = null);
+    DateTime? ReleasedAtUtc = null,
+    decimal? RefundAmount = null,
+    decimal? ContractorShareAmount = null,
+    DateTime? RefundedAtUtc = null);
 
 /// <summary>The contractor's payout (D-108): shown to the contractor only. Gateway references are never returned.</summary>
 public sealed record PayoutStateDto(
@@ -55,7 +58,9 @@ public sealed record JobContractDto(
     DateTime? ApprovedAtUtc = null,
     bool ApprovedAutomatically = false,
     PayoutStateDto? Payout = null,
-    IReadOnlyList<ReviewDto>? Reviews = null)
+    IReadOnlyList<ReviewDto>? Reviews = null,
+    DateTime? CancelledAtUtc = null,
+    DateTime? NoShowAtUtc = null)
 {
     public const string EscrowPending = "Pending";
 
@@ -71,11 +76,14 @@ public sealed record JobContractDto(
             return this with { Payout = null };
         }
 
-        var shown = Escrow?.Status is nameof(EscrowPaymentStatus.Funded) or nameof(EscrowPaymentStatus.Released);
+        // Phase 4b (D-118): after a cancellation the contractor also sees that the money went back, and his part of it.
+        var shown = Escrow?.Status is nameof(EscrowPaymentStatus.Funded) or nameof(EscrowPaymentStatus.Released)
+            or nameof(EscrowPaymentStatus.Refunded) or nameof(EscrowPaymentStatus.PartiallyRefunded);
         return this with
         {
             Escrow = shown
-                ? new EscrowStateDto(Escrow!.Status, Price, null, null, null, Escrow.FundedAtUtc, Escrow.ReleasedAtUtc)
+                ? new EscrowStateDto(Escrow!.Status, Price, null, null, null, Escrow.FundedAtUtc, Escrow.ReleasedAtUtc, null,
+                    Escrow.ContractorShareAmount, Escrow.RefundedAtUtc)
                 : new EscrowStateDto(EscrowPending, Price, null, null, null, null),
         };
     }

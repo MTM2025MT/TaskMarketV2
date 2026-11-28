@@ -102,3 +102,21 @@ public sealed record EscrowReleased(
     Guid JobContractId,
     Guid CustomerAccountId,
     decimal Amount) : DomainEvent;
+
+/// <summary>2.7 RefundEscrowMinusCancellationFee (with EscrowPartiallyRefunded): the customer pays the cancellation fee (D-113).</summary>
+public sealed record CancellationFeeCharged(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    decimal Fee) : DomainEvent;
+
+/// <summary>
+/// 2.7 RefundEscrowMinusCancellationFee (with CancellationFeeCharged; triggers P20, D-118): <paramref name="RefundedAmount"/>
+/// went back to the customer and <paramref name="ContractorShare"/> is paid out to the contractor. They add up to the escrow.
+/// </summary>
+public sealed record EscrowPartiallyRefunded(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    decimal RefundedAmount,
+    decimal ContractorShare) : DomainEvent;

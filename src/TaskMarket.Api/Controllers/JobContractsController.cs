@@ -102,6 +102,33 @@ public sealed class JobContractsController(ISender sender) : ApiController
         return result.Match(_ => NoContent(), Problem);
     }
 
+    /// <summary>
+    /// 2.4 CancelTask (the contract's customer): only after payment and before the work starts (D-113). Free until
+    /// CancellationFreeBefore before the scheduled date; later the cancellation fee goes to the contractor and the rest is
+    /// refunded in the background.
+    /// </summary>
+    [HttpPost("{id:guid}/cancel")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new CancelTask(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
+    /// 2.5 WithdrawFromTask (the contract's contractor): only after payment and before the work starts (D-113). The customer is
+    /// refunded in full.
+    /// </summary>
+    [HttpPost("{id:guid}/withdraw")]
+    [Authorize(Roles = Roles.Contractor)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Withdraw(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new WithdrawFromTask(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
     /// <summary>2.26 ReviewContractor (the contract's customer), once, after the work is approved and paid out of escrow.</summary>
     [HttpPost("{id:guid}/review-contractor")]
     [Authorize(Roles = Roles.Customer)]

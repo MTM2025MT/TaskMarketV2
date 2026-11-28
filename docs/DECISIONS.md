@@ -830,3 +830,80 @@ item needs an Admin; NeedsAdmin is then cleared.
   starts attempt + 1 with a fresh retry budget. This is the only way these keys change.
 A second result at the same moment fails on the rowversion (409); a later one gets 409 NotWaitingForAdmin. Migration
 `Phase4aAdminPaymentTools` adds the audit table and the two counters (existing payments start at 1, so their keys are unchanged).
+
+**D-113 · 2026-11-29 · Cancellation after funding (owner rule 9; 4b)**
+Reason: owner rule 9, spec rows 2.4, 2.5, 2.7 and §9. `POST /api/job-contracts/{id}/cancel` (Customer, 2.4 CancelTask) and
+`/withdraw` (Contractor, 2.5 WithdrawFromTask): only while the contract is `Funded`. After StartWork → 409
+`JobContract.WorkAlreadyStarted`; before funding or after the end → 409 `JobContract.CannotCancel`. A cancel and a StartWork at
+the same moment are ordered by the contract's rowversion (one gets 409 `Concurrency.Conflict`).
+- Customer: `CancelledByCustomer`, event `TaskCancelledByCustomer` → P13 `RefundEscrowMinusCancellationFee`. Free when
+  ScheduledDate − cancel time ≥ `CancellationFreeBefore` (exactly 24 h before is free), otherwise fee = `CancellationFeePercent`
+  of the escrow, rounded like D-100. The cancel time is stored on the contract (`CancelledAtUtc`), so a refund that runs late
+  still uses it. Refund = amount − fee; fee + refund = amount.
+- Contractor: `CancelledByContractor`, event `TaskCancelledByContractor` → P14 full refund (and the penalty, 4c).
+**⚠ Spec conflict:** §9 allows CancelTask / WithdrawFromTask until WorkCompleted; owner rule 9 refuses them once work started.
+**Assumption:** the cancellation fee is paid to the contractor as a normal Payout, so the platform fee (D-100) is taken from it
+(§15: the fee comes from the contractor's share). A free cancellation is a plain full refund (only `EscrowRefunded`). A fee of
+100 % refunds nothing and needs no gateway call. Before funding there is no cancel endpoint; an unpaid hire ends with P10.
+
+**D-114 · 2026-11-29 · No-show only by the P12 timer; StartWork reminder (owner rule 3 + addition; 4b)**
+Reason: owner rule 3 and §9. `MarkContractFunded` stores `NoShowAtUtc` = max(ScheduledDate, funded time) + `NoShowGracePeriod`
+and puts it, with the ScheduledDate, in `ContractMarkedFunded`. P12 (`MarkContractorNoShowPolicy`) schedules the System command
+`MarkContractorNoShow` at `NoShowAtUtc`; it does nothing unless the contract is still `Funded` and the time has come (D-041). No
+endpoint: the customer cannot report a no-show; once StartWork was pressed only reject / dispute (4c) remain.
+Owner addition: the same policy schedules System `RemindContractorToStartWork` at the ScheduledDate (at once when the money
+arrived later); it emails the contractor "Please start the work" with the no-show time, only while still `Funded` and once
+(`StartWorkReminderSentAtUtc`, event `StartWorkReminderDue`).
+**⚠ Spec conflict (possible):** §8 says P12 listens to EscrowFunded. It listens to `ContractMarkedFunded` (the contract's own
+copy, D-079), so the timer can never meet a contract whose Funded copy is not written yet.
+**Assumption:** a contract funded after its date gets the full grace period from the funding time. The reminder command and
+event are not in §7 (owner addition). Contracts funded before migration `Phase4bCancellationNoShow` have no no-show timer.
+
+**D-115 · 2026-11-29 · CustomerWallet and the no-show credit (owner choice; 4b)**
+Reason: row 2.10, P15, §9, §11, planning answer "issue and show only". New aggregate `CustomerWallet` (one per customer, unique
+index, rowversion) with `DiscountCredit` rows (unique per contract). P15 on `ContractorNoShow` → System `IssueDiscountCredit`
+→ `DiscountCreditIssued`, `NoShowDiscountCreditAmount` (50). It acts only for a contract marked `ContractorNoShow` of that
+customer; a second run for the same contract adds nothing; an amount of 0 gives no credit. Read model
+`GET /api/wallet/me` (Customer): balance and credits. The customer is emailed.
+**Open item:** spending the credit on a payment (§9 "can be applied to the next payment") is not built (owner choice).
+
+**D-116 · 2026-11-29 · Closed tasks and RepostTask to Draft (owner choice; 4b)**
+Reason: owner rule 5 and planning answer. New task status `Closed` (`ClosedAtUtc`). System `CloseTask(TaskId, JobContractId)`
+(2.11) → `TaskClosed`; it acts only when that contract is the task's and has ended without approved work (it reads the
+contract, like MarkTaskCompleted). P22 (`CloseTaskPolicy`) sends it on `TaskCancelledByContractor` and `ContractorNoShow`
+(spec), and also on `TaskCancelledByCustomer`; 4c adds the rejection that stands, the ruling for the customer and the split.
+`POST /api/tasks/{id}/repost` (2.12 RepostTask, the task's customer) moves a `Closed` task back to `Draft` → `TaskReposted`;
+the customer updates the date and publishes or sends a direct offer as usual (409 `Task.NotClosed` otherwise).
+**⚠ Spec conflict:** 2.12 says RepostTask raises TaskPublished; P22 lists only contractor cancel and no-show.
+**Assumption:** a cancellation by the customer also closes the task (the customer may repost it later).
+
+**D-117 · 2026-11-29 · JobContract statuses of Phase 4**
+Reason: §7 names events, not statuses. 4b: `CancelledByCustomer`, `CancelledByContractor`, `ContractorNoShow` (terminal). These
+and `HireCancelled` are the "ended" statuses (`JobContract.EndedStatuses`): an ended contract is not active, so its contractor
+no longer sees the task's address and phone (D-075), and a later hire of the reposted task is allowed. `MarkContractFunded`
+now does nothing for any contract that was funded before (also once it ended; extends D-104). 4c adds its statuses here.
+
+**D-118 · 2026-11-29 · Refund kinds; PartiallyRefunded; the contractor's part is paid out (4b)**
+Reason: rows 2.7, 2.8 and D-089. `EscrowPayment` stores `RefundKind` (Full, MinusCancellationFee), `RefundAmount` and
+`ContractorShareAmount` when a refund starts (refund + share = amount). New terminal status `PartiallyRefunded`, events
+`CancellationFeeCharged` + `EscrowPartiallyRefunded` (both, row 2.7). A refund of a funded escrow is started only from `Funded`
+without NeedsAdmin, under the contract's payment lock (D-074); anything else → no money moves, Admins emailed
+(`RefundRefused`), success (like D-098). `RefundEscrowInFull` has two ways in: for an ended contract (P14) and to continue a
+refund in progress (D-091, retries, D-112). Retries, failure and the Admin tools are the same for every refund kind.
+P20 also pays out the contractor's part of `EscrowPartiallyRefunded`; PayoutContractor pays out `Released` → amount,
+`PartiallyRefunded` → contractor's part, nothing else.
+**⚠ Spec conflict (possible):** P20 in §8 lists EscrowReleased and EscrowSplit only.
+**Assumption:** the contractor's contract view now shows the escrow as `Refunded` or `PartiallyRefunded` (with his part), not
+only `Pending` / `Funded` / `Released` (D-080, D-108); the customer's refund amount stays hidden from him.
+
+**D-126 · 2026-11-29 · Phase 4 emails**
+Reason: §12 notifications. One method per kind of notice (`NotifyContractNoticeAsync`), at-least-once like D-046.
+4b: StartWork reminder (contractor, D-114); customer cancel (both sides), contractor withdrawal (both), no-show (both); partial
+refund with the fee (customer); discount credit (customer). The existing refund email now also fits a refund after a
+cancellation or no-show. 4c adds its notices here.
+
+**D-127 · 2026-11-29 · Daily reconciliation knows the Phase 4 states**
+Reason: D-087, D-105. 4b adds, reported to the Admins after the grace period: an ended contract (cancel, no-show) whose escrow
+is still `Funded` ("the refund did not start"); a `Refunded` / `PartiallyRefunded` escrow whose contract still runs or is
+approved; a `PartiallyRefunded` escrow whose parts do not add up to the amount; a `PartiallyRefunded` escrow without a payout of
+the contractor's part. A `Refunding` escrow with no change was already reported (D-087). 4c adds its states here.

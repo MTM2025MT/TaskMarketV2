@@ -58,6 +58,22 @@ public enum EscrowPaymentStatus
     /// (D-098). Terminal: no new attempt, void or refund.
     /// </summary>
     Released = 14,
+
+    /// <summary>
+    /// 2.7 RefundEscrowMinusCancellationFee: the customer got the amount minus the cancellation fee back; the fee is the
+    /// contractor's part, paid out by P20 (D-113, D-118). Terminal.
+    /// </summary>
+    PartiallyRefunded = 15,
+}
+
+/// <summary>What a refund in progress returns to the customer (D-118).</summary>
+public enum RefundKind
+{
+    /// <summary>2.8 RefundEscrowInFull: everything.</summary>
+    Full = 1,
+
+    /// <summary>2.7 RefundEscrowMinusCancellationFee: everything except the cancellation fee, which goes to the contractor.</summary>
+    MinusCancellationFee = 2,
 }
 
 /// <summary>What a gateway call with an unknown outcome leads to (D-073).</summary>
@@ -152,6 +168,39 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
 
     /// <summary>1, and + 1 each time an Admin records that a failed refund did not happen (D-112).</summary>
     public int RefundAttempt { get; private set; } = 1;
+
+    /// <summary>Set when a refund starts (D-118). Null for refunds started before Phase 4b, which were always full.</summary>
+    public RefundKind? RefundKind { get; private set; }
+
+    /// <summary>What goes back to the customer. Null for refunds started before Phase 4b (then the whole amount).</summary>
+    public decimal? RefundAmount { get; private set; }
+
+    /// <summary>The contractor's part of the escrow (the cancellation fee, D-113). Refund + this part = Amount.</summary>
+    public decimal? ContractorShareAmount { get; private set; }
+
+    /// <summary>The amount the refund call returns to the customer.</summary>
+    public decimal RefundAmountDue => RefundAmount ?? Amount;
+
+    /// <summary>
+    /// What P20 pays out to the contractor (before the platform fee, D-100): the whole amount once Released, the fee once
+    /// PartiallyRefunded (D-118). Null in every other state: no payout may start.
+    /// </summary>
+    public decimal? ContractorPayoutAmount => Status switch
+    {
+        EscrowPaymentStatus.Released => Amount,
+        EscrowPaymentStatus.PartiallyRefunded => ContractorShareAmount,
+        _ => null,
+    };
+
+    /// <summary>
+    /// §9 / owner rule 9 (D-113): free if the customer cancelled at least <paramref name="freeBefore"/> before the scheduled
+    /// date; otherwise <paramref name="feePercent"/> of the amount, rounded to cents with halves away from zero (D-100).
+    /// </summary>
+    public static decimal CancellationFee(
+        decimal amount, DateTime cancelledAtUtc, DateTime scheduledDateUtc, TimeSpan freeBefore, decimal feePercent) =>
+        scheduledDateUtc - cancelledAtUtc >= freeBefore
+            ? 0m
+            : Math.Round(amount * feePercent / 100m, 2, MidpointRounding.AwayFromZero);
 
     private EscrowPayment() { } // EF Core
 
@@ -288,6 +337,7 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
             case EscrowPaymentStatus.Refunding:
             case EscrowPaymentStatus.Refunded:
             case EscrowPaymentStatus.RefundFailed:
+            case EscrowPaymentStatus.PartiallyRefunded:
                 return DomainErrors.EscrowPayment.Closed;
 
             case EscrowPaymentStatus.Released:
@@ -469,11 +519,76 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
             return false;
         }
 
-        Status = EscrowPaymentStatus.Refunding;
         GatewayCaptureReference = gatewayReference;
+        StartRefund(Finance.RefundKind.Full, Amount, nowUtc);
+        return true;
+    }
+
+    /// <summary>
+    /// Start of 2.8 RefundEscrowInFull for a funded escrow (P14: contractor cancel or no-show, D-113, D-114). Returns true when
+    /// the gateway must be called: the refund was started now, or a refund in progress is resumed with the same key. Returns
+    /// false once the money is back. Refused unless the escrow belongs to <paramref name="jobContractId"/> and is Funded
+    /// without NeedsAdmin: the escrow is the source of truth (D-089).
+    /// </summary>
+    public ErrorOr<bool> BeginFullRefund(Guid jobContractId, DateTime nowUtc) =>
+        BeginRefund(jobContractId, nowUtc, () => (Finance.RefundKind.Full, Amount));
+
+    /// <summary>
+    /// Start of 2.7 RefundEscrowMinusCancellationFee (P13, D-113). The fee comes from the cancel time, not from when this runs
+    /// (item E). A fee of 0 is a plain full refund. When the fee is the whole amount, nothing is refunded and the escrow is
+    /// PartiallyRefunded at once (no gateway call). Same rules as <see cref="BeginFullRefund"/> otherwise.
+    /// </summary>
+    public ErrorOr<bool> BeginRefundMinusCancellationFee(
+        Guid jobContractId,
+        DateTime cancelledAtUtc,
+        DateTime scheduledDateUtc,
+        TimeSpan freeBefore,
+        decimal feePercent,
+        DateTime nowUtc)
+    {
+        var fee = CancellationFee(Amount, cancelledAtUtc, scheduledDateUtc, freeBefore, feePercent);
+        var begun = BeginRefund(jobContractId, nowUtc, () => fee == 0m
+            ? (Finance.RefundKind.Full, Amount)
+            : (Finance.RefundKind.MinusCancellationFee, Amount - fee));
+        if (begun.IsError || !begun.Value || RefundAmountDue != 0m)
+        {
+            return begun;
+        }
+
+        CompleteRefund(gatewayReference: null, nowUtc); // the fee is everything: nothing to send back
+        return false;
+    }
+
+    private ErrorOr<bool> BeginRefund(Guid jobContractId, DateTime nowUtc, Func<(RefundKind Kind, decimal Refund)> plan)
+    {
+        if (JobContractId != jobContractId)
+        {
+            return DomainErrors.EscrowPayment.OfAnotherContract;
+        }
+
+        switch (Status)
+        {
+            case EscrowPaymentStatus.Refunding:
+                return true; // resume with the same key
+            case EscrowPaymentStatus.Refunded or EscrowPaymentStatus.PartiallyRefunded:
+                return false; // already done
+            case EscrowPaymentStatus.Funded when !NeedsAdmin:
+                var (kind, refund) = plan();
+                StartRefund(kind, refund, nowUtc);
+                return true;
+            default:
+                return DomainErrors.EscrowPayment.NotFunded;
+        }
+    }
+
+    private void StartRefund(RefundKind kind, decimal refund, DateTime nowUtc)
+    {
+        Status = EscrowPaymentStatus.Refunding;
+        RefundKind = kind;
+        RefundAmount = refund;
+        ContractorShareAmount = Amount - refund;
         GatewayRetryCount = 0;
         Touch(nowUtc);
-        return true;
     }
 
     /// <summary>D-086: the gateway confirms the capture failed -> EscrowFundingFailed; the payment is unlocked.</summary>
@@ -505,17 +620,37 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
         return true;
     }
 
-    /// <summary>2.8 RefundEscrowInFull -> EscrowRefunded (D-091). Does nothing if the refund was already settled.</summary>
+    /// <summary>
+    /// The refund call succeeded. 2.8 -> EscrowRefunded; 2.7 -> CancellationFeeCharged + EscrowPartiallyRefunded (both, the fee
+    /// is then paid out to the contractor by P20, D-118). Does nothing if the refund was already settled.
+    /// </summary>
     public void RecordRefundSucceeded(string gatewayReference, DateTime nowUtc)
     {
-        if (Status != EscrowPaymentStatus.Refunding)
+        if (Status == EscrowPaymentStatus.Refunding)
         {
+            CompleteRefund(gatewayReference, nowUtc);
+        }
+    }
+
+    private void CompleteRefund(string? gatewayReference, DateTime nowUtc)
+    {
+        GatewayRefundReference = gatewayReference;
+        RefundedAtUtc = nowUtc;
+        if (RefundKind == Finance.RefundKind.MinusCancellationFee)
+        {
+            Status = EscrowPaymentStatus.PartiallyRefunded;
+            AddDomainEvent(new CancellationFeeCharged(Id, JobContractId, CustomerAccountId, ContractorShareAmount!.Value)
+            {
+                OccurredOnUtc = nowUtc,
+            });
+            AddDomainEvent(new EscrowPartiallyRefunded(Id, JobContractId, CustomerAccountId, RefundAmountDue, ContractorShareAmount.Value)
+            {
+                OccurredOnUtc = nowUtc,
+            });
             return;
         }
 
         Status = EscrowPaymentStatus.Refunded;
-        GatewayRefundReference = gatewayReference;
-        RefundedAtUtc = nowUtc;
         AddDomainEvent(new EscrowRefunded(Id, JobContractId, CustomerAccountId, Amount) { OccurredOnUtc = nowUtc });
     }
 
@@ -779,7 +914,7 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
         Status = EscrowPaymentStatus.RefundFailed;
         NeedsAdmin = true;
         LastFailureCode = failureCode;
-        AddDomainEvent(new EscrowRefundFailed(Id, JobContractId, CustomerAccountId, Amount, failureCode, outcomeUnknown)
+        AddDomainEvent(new EscrowRefundFailed(Id, JobContractId, CustomerAccountId, RefundAmountDue, failureCode, outcomeUnknown)
         {
             OccurredOnUtc = nowUtc,
         });

@@ -235,6 +235,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("AutoApproveAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<Guid>("ContractorAccountId")
                         .HasColumnType("uniqueidentifier");
 
@@ -254,6 +257,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime>("HiredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("NoShowAtUtc")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime>("PaymentDueAtUtc")
@@ -281,6 +287,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("SourceId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime?>("StartWorkReminderSentAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -365,6 +374,37 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.ToTable("Reviews", (string)null);
                 });
 
+            modelBuilder.Entity("TaskMarket.Domain.Finance.CustomerWallet", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Balance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerAccountId")
+                        .IsUnique();
+
+                    b.ToTable("CustomerWallets", (string)null);
+                });
+
             modelBuilder.Entity("TaskMarket.Domain.Finance.EscrowPayment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -382,6 +422,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.Property<DateTime?>("ConfirmationStartedAtUtc")
                         .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("ContractorShareAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
 
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
@@ -421,8 +465,16 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<bool>("NeedsAdmin")
                         .HasColumnType("bit");
 
+                    b.Property<decimal?>("RefundAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<int>("RefundAttempt")
                         .HasColumnType("int");
+
+                    b.Property<string>("RefundKind")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
 
                     b.Property<DateTime?>("RefundedAtUtc")
                         .HasColumnType("datetime2");
@@ -899,6 +951,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)");
 
+                    b.Property<DateTime?>("ClosedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime?>("CompletedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -1294,6 +1349,54 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasForeignKey("JobContractId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.CustomerWallet", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.OwnsMany("TaskMarket.Domain.Finance.DiscountCredit", "Credits", b1 =>
+                        {
+                            b1.Property<Guid>("Id")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<decimal>("Amount")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("decimal(18,2)");
+
+                            b1.Property<Guid>("CustomerWalletId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<DateTime>("IssuedAtUtc")
+                                .HasColumnType("datetime2");
+
+                            b1.Property<Guid>("JobContractId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.HasKey("Id");
+
+                            b1.HasIndex("CustomerWalletId");
+
+                            b1.HasIndex("JobContractId")
+                                .IsUnique();
+
+                            b1.ToTable("DiscountCredits", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("CustomerWalletId");
+
+                            b1.HasOne("TaskMarket.Domain.Execution.JobContract", null)
+                                .WithMany()
+                                .HasForeignKey("JobContractId")
+                                .OnDelete(DeleteBehavior.Restrict)
+                                .IsRequired();
+                        });
+
+                    b.Navigation("Credits");
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Finance.EscrowPayment", b =>
