@@ -128,12 +128,24 @@ public sealed partial class PaymentFlowTests
     [Fact]
     public void No_API_endpoint_can_set_a_contract_to_Funded()
     {
-        var writeRoutes = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+        var allWriteRoutes = factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
             .Where(e => e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods.Any(m => m != "GET") == true)
             .Select(e => e.RoutePattern.RawText ?? string.Empty)
             .ToList();
 
+        // Phase 4a: only an Admin may record a result confirmed with the provider (D-112); these are the only Admin money routes.
+        var adminRoutes = allWriteRoutes.Where(r => r.StartsWith("api/admin/", StringComparison.Ordinal)).ToList();
+        adminRoutes.Where(r => !r.StartsWith("api/admin/contractor-profiles/", StringComparison.Ordinal)).ShouldBe(
+            [
+                "api/admin/escrow-payments/{id:guid}/check-gateway",
+                "api/admin/payouts/{id:guid}/check-gateway",
+                "api/admin/escrow-payments/{id:guid}/record-result",
+                "api/admin/payouts/{id:guid}/record-result",
+            ],
+            ignoreOrder: true);
+
+        var writeRoutes = allWriteRoutes.Except(adminRoutes).ToList();
         writeRoutes.ShouldNotBeEmpty();
         writeRoutes.ShouldNotContain(r => r.Contains("fund", StringComparison.OrdinalIgnoreCase));
 

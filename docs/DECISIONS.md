@@ -784,3 +784,49 @@ work times, `autoApproveAtUtc`, `revisionCount`, `approvedAtUtc`, `approvedAutom
 and `payout` (status, gross, fee percent, fee, net, attempt, paid time). The payout is shown to the contractor only: the fee is
 the contractor's business. The contractor now sees the escrow as `Pending`, `Funded` or `Released` (D-080).
 **✅ Approved by owner, 2026-11-28.**
+
+## Phase 4 – Admin payment tools, cancellation, no-show, rejection, dispute, penalties
+
+Planned in [PHASE-4-REVIEW.md](PHASE-4-REVIEW.md), approved by the owner on 2026-11-29 with the owner's nine rules, three planning
+answers and one addition (the StartWork reminder in D-114), and the two assumptions in D-122 and D-123. Built as three PRs: 4a,
+4b, 4c. The owner asked for no questions during the build; choices made without asking are marked **Assumption** and listed in
+the Phase 4 report.
+
+**D-109 · 2026-11-29 · Admin payment issues list (4a)**
+Reason: §11 "Payouts needing Admin" and the open items of D-086, D-088, D-094 and D-099. `GET /api/admin/payment-issues` (Admin
+role) lists every escrow payment with `NeedsAdmin` (an authorization or capture still unknown after
+`PaymentConfirmationMaxDuration`, a `VoidFailed`, a `RefundFailed`) and every payout `Failed` with `NeedsAdmin`, newest change
+first, paged. Each item names the stuck operation (Authorize, Capture, Void, Refund, Payout). Details:
+`GET /api/admin/escrow-payments/{id}` and `GET /api/admin/payouts/{id}` show amounts, status, the provider's references (the
+parties never see them, D-080), every gateway call with its key, the last answer and every Admin action.
+
+**D-110 · 2026-11-29 · Payment audit log**
+Reason: the owner asked for "every attempt, idempotency keys, last gateway answer" and "every Admin action with who and when".
+Table `PaymentAuditEntries` (append-only, no foreign keys): kind (GatewayCall, StatusCheck, AdminCheck, AdminRecordedResult),
+operation, key, outcome, reference, failure code, Admin account id, note, time. `PaymentGatewayCaller` writes a row for every
+gateway call and every automatic status lookup. Payment method tokens are never stored (D-078).
+**Assumption (changed from the review document):** a gateway call is written **at once, in its own small save** (own DbContext),
+not in the transaction of its result, so a call is recorded even when saving its result fails later, and the write never waits
+for a lock the caller holds. A failed audit write is logged and does not stop the payment flow. Admin actions are saved in the
+same transaction as the change they make.
+
+**D-111 · 2026-11-29 · "Check the gateway again now"**
+Reason: owner request. `POST /api/admin/escrow-payments/{id}/check-gateway` and `/api/admin/payouts/{id}/check-gateway` ask
+`GetOperationStatusAsync` about the stuck operation's own key, save the answer with the Admin's id (AdminCheck) and return it.
+They change no money state: the Admin decides and records the result. Only while the item needs an Admin (otherwise 409
+`EscrowPayment.NotWaitingForAdmin` / `Payout.NotWaitingForAdmin`).
+
+**D-112 · 2026-11-29 · "Record the result I confirmed with the provider"**
+Reason: owner request. `POST /api/admin/escrow-payments/{id}/record-result` and `/api/admin/payouts/{id}/record-result`, body
+`result` (`Succeeded` | `DidNotHappen`), `providerReference` (required for Succeeded), `note` (required, max 1000). Only while the
+item needs an Admin; NeedsAdmin is then cleared.
+- **Succeeded** runs the normal success step with no gateway call: capture → `Funded` (MarkContractFunded follows), or
+  `Refunding` + RefundEscrowInFull when the hire was cancelled meanwhile (under the payment lock, D-074); authorization → the
+  hold is not used and is voided before a new attempt (D-094, D-083; voided at once when the hire is cancelled); void →
+  `Voided`; refund → `Refunded`; payout → `PaidOut` (PlatformFeeDeducted + ContractorPaidOut).
+- **DidNotHappen** runs the normal failure step: capture → `FundingFailed`; authorization → `AuthorizationFailed` (the customer
+  may pay again with a new attempt; after the payment window the hire is cancelled, D-086 rule). A failed void or refund
+  starts once more with a **new key** `void-{a}-{n}` / `refund-{a}-{n}` (`VoidAttempt`, `RefundAttempt`, n ≥ 2); a payout
+  starts attempt + 1 with a fresh retry budget. This is the only way these keys change.
+A second result at the same moment fails on the rowversion (409); a later one gets 409 NotWaitingForAdmin. Migration
+`Phase4aAdminPaymentTools` adds the audit table and the two counters (existing payments start at 1, so their keys are unchanged).

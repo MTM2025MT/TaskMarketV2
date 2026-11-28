@@ -3,7 +3,7 @@
 Scope: rows 2.4–2.12, 2.18–2.23, policies P12–P15, P17, P18, P21, P22, Admin tools for payments and disputes (spec §13).
 Three PRs, built in order, each branch based on the previous one: 4a → 4b → 4c.
 
-_Status: approved by the owner on 2026-11-29, including the two assumptions in D-122 and D-123. Planning answers from the owner (2026-11-28) are included: suspension keeps
+_Status: approved by the owner on 2026-11-29, including the two assumptions in D-122 and D-123. Built so far: 4a (PR on branch `phase-4a`); test names are written next to each item as it is built. Planning answers from the owner (2026-11-28) are included: suspension keeps
 login (D-125), RepostTask goes to Draft (D-116), discount credit is issued and shown only (D-115), StartWork reminder
 (D-114)._
 
@@ -121,10 +121,25 @@ stateDiagram-v2
 **4a**
 - A. Two Admins, or an Admin and a background job, on the same item: rowversion on EscrowPayment / Payout; record-result
   only while NeedsAdmin, the second one → 409.
+  Tests: `A_Two_Admin_results_at_the_same_moment_only_one_counts`, `A_Two_Admin_results_for_one_payout_at_the_same_moment_only_one_counts`,
+  `Given_result_already_recorded_When_Admin_records_again_Then_NotWaitingForAdmin` (4 cases),
+  `Given_payout_not_failed_When_Admin_records_a_result_Then_NotWaitingForAdmin`.
 - B. A new key only after "did not happen" (void `void-{a}-{n}`, refund `refund-{a}-{n}`, payout attempt + 1). "Succeeded"
   never calls the gateway; "check" never changes state.
+  Tests: `B_A_failed_payout_gets_a_new_key_only_after_did_not_happen_and_is_then_paid_once`,
+  `B_Admin_succeeded_settles_a_failed_payout_without_calling_the_gateway`,
+  `B_Admin_records_a_failed_void_as_did_not_happen_and_it_is_voided_with_a_new_key`,
+  `Given_void_failed_When_Admin_records_did_not_happen_Then_void_starts_again_with_a_new_key`,
+  `Given_refund_failed_When_Admin_records_did_not_happen_Then_refund_starts_again_with_a_new_key`,
+  `Given_payout_failed_When_Admin_records_did_not_happen_Then_next_attempt_has_a_new_key_and_fresh_retries`.
 - C. Admin records "capture succeeded" for a hire that was cancelled meanwhile → refund, under the contract payment lock
   (D-074), same as ConfirmEscrowCapture.
+  Tests: `C_Admin_confirms_a_capture_after_the_hire_was_cancelled_and_the_money_is_refunded`,
+  `C_Admin_confirms_a_timed_out_capture_and_the_contract_is_funded`,
+  `Given_capture_timed_out_When_Admin_records_succeeded_and_hire_cancelled_Then_refund_starts`.
+- Also: timed-out authorizations (`Admin_records_that_a_timed_out_authorization_did_not_happen_and_the_payment_is_unlocked`,
+  `..._succeeded_and_its_hold_is_voided`), Admin only + input checks (`Payment_tools_are_for_Admins_only_and_check_their_input_and_state`),
+  audit of normal calls (`Every_gateway_call_is_in_the_audit_log_with_its_key_and_answer`). Domain class `AdminPaymentResultTests`.
 
 **4b**
 - D. Cancel vs StartWork at the same moment: rowversion on JobContract, one wins; cancel after StartWork → 409.
@@ -157,6 +172,7 @@ stateDiagram-v2
 
 End-to-end, one per part:
 - 4a – refund fails → listed → Admin checks → "did not happen" → refunded with a new key → audit shows who and when.
+  Test: `Done_4a_a_failed_refund_is_listed_checked_and_refunded_with_a_new_key_after_did_not_happen`.
 - 4b – late customer cancel → fee paid to the contractor, rest refunded; no-show → full refund, credit, task Closed, repost.
 - 4c – reject → contractor disputes → Admin splits 70 % → customer part refunded, contractor paid minus fee and open fine.
 
@@ -164,8 +180,9 @@ End-to-end, one per part:
 
 - D-109 – 4a issue list: escrow NeedsAdmin (unconfirmed capture or authorization, VoidFailed, RefundFailed) and payout
   Failed. Newest first, paged.
-- D-110 – Payment audit log: one row per gateway call and per Admin action (who, when, key, answer, note), saved in the same
-  transaction as the result.
+- D-110 – Payment audit log: one row per gateway call and per Admin action (who, when, key, answer, note). Built: a gateway
+  call is written at once in its own save (so it is kept even if saving the result fails); an Admin action is saved in the
+  same transaction as its change (see DECISIONS.md).
 - D-111 – "Check the gateway" asks GetOperationStatusAsync with the stuck operation's key and stores the answer. No state change.
 - D-112 – "Record the result": Succeeded → the normal success step for that operation. DidNotHappen → the normal failure
   step, and for void / refund / payout one new attempt with a new key. NeedsAdmin is cleared. No new key any other way.

@@ -2,7 +2,7 @@
 
 Source of truth: [TaskMarket-BUILD-SPEC.md](TaskMarket-BUILD-SPEC.md). Decisions not in the spec: [DECISIONS.md](DECISIONS.md).
 
-_Last updated: 2026-11-28_
+_Last updated: 2026-11-29_
 
 ## Status
 
@@ -16,10 +16,12 @@ _Last updated: 2026-11-28_
 | Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
 | Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | PR #10, merge commit `08dc87f` (`0e79443`, `0bfa4a6`, `e349b15`, `7e8ebbf`) |
 | Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Done.** Assumptions D-099…D-108 approved 2026-11-28 ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | PR #13, merge commit `f6ee2c7` (`a34c436` review document, `b936e57` build, `12bce7f`) |
-| Phase 4 – Cancellation, penalties, rejection, dispute | Not started | |
+| Phase 4a – Admin payment tools (D-109…D-112) | **Built**, PR open ([PHASE-4-REVIEW.md](PHASE-4-REVIEW.md)) | branch `phase-4a` (`f4e009a` review document) |
+| Phase 4b – Cancellation after funding, no-show | Not started (branch `phase-4b` will be based on `phase-4a`) | |
+| Phase 4c – Reject, dispute, rulings, penalties | Not started | |
 | Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
 
-Tests: 252 domain + 193 integration, green locally (Phase 3a ended at 203 + 165, Phase 2 at 130 + 73).
+Tests: 274 domain + 205 integration, green locally (Phase 3b ended at 252 + 193, Phase 3a at 203 + 165, Phase 2 at 130 + 73).
 
 ## What was built
 
@@ -134,6 +136,19 @@ Tests: 252 domain + 193 integration, green locally (Phase 3a ended at 203 + 165,
   Hangfire on a throwaway database: every migration applied, the six new routes are in OpenAPI, the dashboard answers. The
   flow itself was not clicked through in the real app (that needs the Admin password from user-secrets).
 
+**Phase 4a** (decisions D-109 … D-112, migration `Phase4aAdminPaymentTools`; plan and test map in
+[PHASE-4-REVIEW.md](PHASE-4-REVIEW.md))
+- Domain: `EscrowPayment.StuckOperation` / `StuckOperationKey`, `RecordAdminSucceeded` / `RecordAdminDidNotHappen` (with
+  `VoidAttempt` and `RefundAttempt` for the new keys `void-{a}-{n}` / `refund-{a}-{n}`); the same two methods on `Payout`;
+  `PaymentAuditEntry` (append-only audit row).
+- Application: Admin queries `GetPaymentIssues`, `GetEscrowPaymentDetails`, `GetPayoutDetails`; Admin commands
+  `CheckEscrowPaymentWithGateway`, `CheckPayoutWithGateway`, `RecordEscrowPaymentResult`, `RecordPayoutResult`; every gateway
+  call and status lookup goes through `PaymentGatewayCaller`, which writes the audit row (D-110).
+- Infrastructure: `PaymentAuditEntries` table (no foreign keys), `PaymentAuditLog` (own DbContext for immediate writes),
+  `AdminPaymentReadService`.
+- API: `AdminPaymentsController` (Admin role only).
+- Done for 4a: the end-to-end test `Done_4a_a_failed_refund_is_listed_checked_and_refunded_with_a_new_key_after_did_not_happen`.
+
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
   `dotnet format --verify-no-changes` → domain tests → integration tests against a SQL Server 2022 service
@@ -147,7 +162,7 @@ System commands (SendVerificationToken, ActivateContractor, ExpireDirectOffer, M
 CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel, CaptureEscrowFunds, CancelHire, MarkContractFunded,
 VoidAuthorization, ReconcileEscrowFunding, ConfirmEscrowCapture, ConfirmEscrowAuthorization, RefundEscrowInFull,
 AutoApproveWork, ReleaseEscrowFunds, PayoutContractor, MarkTaskCompleted) are never exposed; a test checks that no write route
-can fund, release or pay out. List endpoints take
+outside the Admin payment tools (D-112) can fund, release or pay out. List endpoints take
 `?page=&pageSize=` (max 100).
 
 | Method | Route | Auth | Spec row |
@@ -167,6 +182,10 @@ can fund, release or pay out. List endpoints take
 | GET | `/api/admin/contractor-profiles/awaiting-verification?page=&pageSize=` | Admin | read model "Profiles awaiting verification" |
 | POST | `/api/admin/contractor-profiles/{id}/verify` | Admin | 0.6 VerifyContractorIdentity |
 | POST | `/api/admin/contractor-profiles/{id}/reject` | Admin | 0.7 RejectContractorIdentity |
+| GET | `/api/admin/payment-issues?page=&pageSize=` | Admin | read model "Payouts needing Admin" + escrow payments needing an Admin (D-109) |
+| GET | `/api/admin/escrow-payments/{id}` · `/api/admin/payouts/{id}` | Admin | details: amounts, every gateway call with its key, last answer, Admin actions (D-109, D-110) |
+| POST | `/api/admin/escrow-payments/{id}/check-gateway` · `/api/admin/payouts/{id}/check-gateway` | Admin | ask the provider now; no state change (D-111) |
+| POST | `/api/admin/escrow-payments/{id}/record-result` · `/api/admin/payouts/{id}/record-result` | Admin | body `result` (Succeeded | DidNotHappen), `providerReference`, `note` (D-112) |
 | GET | `/api/categories` | any logged-in user | service categories (D-039) |
 | POST | `/api/tasks` | Customer | 1.1 CreateTaskDraft |
 | PUT | `/api/tasks/{id}` | Customer (owner) | UpdateTaskDraft (D-036) |
@@ -280,10 +299,9 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. No Phase 3b decision is waiting for review (D-099 … D-108 approved 2026-11-28).
-2. Phase 4 (spec §13), only when the owner starts it: rows 2.4–2.12 and 2.18–2.23, P12–P15, P17, P18, P21, P22, and
-   the Admin endpoints for disputes and for payouts / escrows with `NeedsAdmin`. P19 then also listens to
-   DisputeResolvedForContractor and P20 to EscrowSplit.
+1. Phase 4b on branch `phase-4b` (based on `phase-4a`): rows 2.4–2.8, 2.10–2.12, P12–P15 (refund half of P14), P22.
+2. Phase 4c on branch `phase-4c` (based on `phase-4b`): rows 2.9, 2.18–2.23, P14 (penalty half), P17, P18, P19, P21.
+3. Owner review of the Phase 4 assumptions (listed in the final report); D-110 was changed while building (see DECISIONS.md).
 
 ## Open items
 
@@ -294,10 +312,8 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 - Test projects are on xunit v2 with `xunit.runner.visualstudio` 4.x (which targets xunit v3). Works today
   (all tests discovered); consider migrating to xunit v3.
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
-- Phase 3a: an escrow with `NeedsAdmin` (authorization or capture unconfirmed after 3 days, failed void, failed refund) can
-  only be fixed in the database for now; Admin payment endpoints come with Phase 4 (D-086, D-088, D-094).
-- Phase 3b: a payout with `NeedsAdmin` (refused or unanswered after `PayoutMaxRetries`) can only be fixed in the database for
-  now; the read model "Payouts needing Admin" and its endpoint come with Phase 4 (§11, §13).
+- Phase 4a: escrow payments and payouts with `NeedsAdmin` are now settled through the Admin payment tools (D-109 … D-112);
+  the Admin still talks to the provider outside the app. There is no Admin screen for the audit log beyond the details endpoints.
 - Phase 3b: AutoApproveWork timers are not cancelled after approval or a revision; they do nothing when they fire (D-096),
   like P4/P6.
 - Phase 3b: the customer's rating (reviews written by contractors) has no read model yet (D-103).

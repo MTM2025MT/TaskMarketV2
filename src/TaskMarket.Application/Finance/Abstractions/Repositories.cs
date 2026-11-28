@@ -23,10 +23,25 @@ public interface IEscrowPaymentRepository
 
 public interface IPayoutRepository
 {
+    Task<Payout?> GetByIdAsync(Guid id, CancellationToken cancellationToken);
+
     /// <summary>An escrow payment has at most one payout (D-099; also a unique index).</summary>
     Task<Payout?> GetByEscrowPaymentIdAsync(Guid escrowPaymentId, CancellationToken cancellationToken);
 
     void Add(Payout payout);
+}
+
+/// <summary>The payment audit log (D-110): every gateway call, status lookup and Admin action.</summary>
+public interface IPaymentAuditLog
+{
+    /// <summary>
+    /// Writes the row at once in its own small save, outside the current unit of work, so a gateway call is recorded even
+    /// when saving its result fails later.
+    /// </summary>
+    Task WriteNowAsync(PaymentAuditEntry entry, CancellationToken cancellationToken);
+
+    /// <summary>Adds the row to the current unit of work: an Admin action is saved together with the change it makes.</summary>
+    void Add(PaymentAuditEntry entry);
 }
 
 /// <param name="IsCapture">True: ConfirmEscrowCapture. False: ConfirmEscrowAuthorization.</param>

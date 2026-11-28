@@ -27,6 +27,7 @@ public sealed class PayoutContractorHandler(
     IEscrowPaymentRepository payments,
     IJobContractRepository contracts,
     IPaymentGateway gateway,
+    IPaymentAuditLog audit,
     IJobScheduler scheduler,
     IUnitOfWork unitOfWork,
     IClock clock,
@@ -70,7 +71,9 @@ public sealed class PayoutContractorHandler(
 
         var request = new PayoutRequest(payout.IdempotencyKey(), payout.NetAmount, payout.ContractorProfileId);
         var result = await PaymentGatewayCaller.CallAsync(
-            () => gateway.PayoutAsync(request, cancellationToken), logger, "payout", payout.EscrowPaymentId);
+            () => gateway.PayoutAsync(request, cancellationToken),
+            new PaymentAuditTarget(payout.EscrowPaymentId, payout.Id, PaymentOperation.Payout, request.IdempotencyKey), audit, clock,
+            logger, cancellationToken);
 
         var now = clock.UtcNow;
         switch (result.Outcome)

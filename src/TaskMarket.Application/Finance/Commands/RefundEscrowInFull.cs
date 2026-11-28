@@ -21,6 +21,7 @@ public sealed record RefundEscrowInFull(Guid EscrowPaymentId) : ICommand<ErrorOr
 public sealed class RefundEscrowInFullHandler(
     IEscrowPaymentRepository payments,
     IPaymentGateway gateway,
+    IPaymentAuditLog audit,
     IJobScheduler scheduler,
     IUnitOfWork unitOfWork,
     IClock clock,
@@ -42,7 +43,9 @@ public sealed class RefundEscrowInFullHandler(
 
         var request = new RefundPaymentRequest(payment.RefundIdempotencyKey(), payment.Amount, payment.GatewayCaptureReference!);
         var result = await PaymentGatewayCaller.CallAsync(
-            () => gateway.RefundAsync(request, cancellationToken), logger, "refund", payment.Id);
+            () => gateway.RefundAsync(request, cancellationToken),
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Refund, request.IdempotencyKey), audit, clock, logger,
+            cancellationToken);
 
         var now = clock.UtcNow;
         switch (result.Outcome)

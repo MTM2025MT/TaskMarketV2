@@ -234,6 +234,47 @@ public sealed class Payout : AggregateRoot<Guid>
         return GatewayRetryDecision.GaveUp;
     }
 
+    /// <summary>
+    /// D-112: an Admin confirmed with the provider that the failed payout was paid after all -> PlatformFeeDeducted +
+    /// ContractorPaidOut, with no gateway call. Only a Failed payout with NeedsAdmin.
+    /// </summary>
+    public ErrorOr<Success> RecordAdminSucceeded(string providerReference, DateTime nowUtc)
+    {
+        if (!IsWaitingForAdmin)
+        {
+            return DomainErrors.Payout.NotWaitingForAdmin;
+        }
+
+        NeedsAdmin = false;
+        Status = PayoutStatus.Paying;
+        RecordSucceeded(Attempt, providerReference, nowUtc);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// D-112: an Admin confirmed with the provider that the failed payout did not happen. The next attempt starts with a new
+    /// key (attempt + 1) and a fresh retry budget; this is the only way a new key follows an unanswered call. Returns the new
+    /// attempt, which the caller sends as PayoutContractor.
+    /// </summary>
+    public ErrorOr<int> RecordAdminDidNotHappen(DateTime nowUtc)
+    {
+        if (!IsWaitingForAdmin)
+        {
+            return DomainErrors.Payout.NotWaitingForAdmin;
+        }
+
+        NeedsAdmin = false;
+        Attempt++;
+        RetryCount = 0;
+        Status = PayoutStatus.Paying;
+        LastFailureCode = null;
+        Touch(nowUtc);
+        return Attempt;
+    }
+
+    /// <summary>D-109: the payout failed for good and waits for an Admin.</summary>
+    public bool IsWaitingForAdmin => Status == PayoutStatus.Failed && NeedsAdmin;
+
     private void Fail(string failureCode, bool outcomeUnknown, DateTime nowUtc)
     {
         Status = PayoutStatus.Failed;

@@ -306,6 +306,12 @@ public static class DomainErrors
 
         public static readonly Error InvalidFeePercent =
             Error.Validation("Payout.InvalidFeePercent", "The platform fee percent must be from 0 to 100.");
+
+        public static readonly Error NotFound =
+            Error.NotFound("Payout.NotFound", "The payout was not found.");
+
+        public static readonly Error NotWaitingForAdmin =
+            Error.Conflict("Payout.NotWaitingForAdmin", "This payout does not need an Admin.");
     }
 
     public static class EscrowPayment
@@ -354,5 +360,8 @@ public static class DomainErrors
 
         public static readonly Error AmountMismatch =
             Error.Conflict("EscrowPayment.AmountMismatch", "The amount held in escrow does not equal the contract price.");
+
+        public static readonly Error NotWaitingForAdmin =
+            Error.Conflict("EscrowPayment.NotWaitingForAdmin", "This escrow payment does not need an Admin.");
     }
 }

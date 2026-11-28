@@ -27,6 +27,7 @@ public sealed record ConfirmEscrowAuthorization(Guid EscrowPaymentId) : ICommand
 public sealed class ConfirmEscrowAuthorizationHandler(
     IEscrowPaymentRepository payments,
     IPaymentGateway gateway,
+    IPaymentAuditLog audit,
     INotificationService notifications,
     IUnitOfWork unitOfWork,
     IClock clock,
@@ -46,8 +47,9 @@ public sealed class ConfirmEscrowAuthorizationHandler(
             return Result.Success; // settled, or handed to the Admins
         }
 
-        var status = await PaymentGatewayCaller.GetStatusAsync(
-            gateway, payment.AuthorizationIdempotencyKey(), logger, payment.Id, cancellationToken);
+        var status = await PaymentGatewayCaller.GetStatusAsync(gateway,
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Authorize, payment.AuthorizationIdempotencyKey()), audit, clock, logger,
+            cancellationToken);
 
         await using (var transaction = await unitOfWork.BeginExclusiveTransactionAsync(
             PaymentLocks.ForContract(payment.JobContractId), cancellationToken))
@@ -91,7 +93,9 @@ public sealed class ConfirmEscrowAuthorizationHandler(
     {
         var request = new VoidAuthorizationRequest(payment.VoidIdempotencyKey(), payment.GatewayAuthorizationReference!);
         var result = await PaymentGatewayCaller.CallAsync(
-            () => gateway.VoidAuthorizationAsync(request, cancellationToken), logger, "void", payment.Id);
+            () => gateway.VoidAuthorizationAsync(request, cancellationToken),
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Void, request.IdempotencyKey), audit, clock, logger,
+            cancellationToken);
 
         switch (result.Outcome)
         {

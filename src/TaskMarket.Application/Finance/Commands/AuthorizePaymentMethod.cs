@@ -38,6 +38,7 @@ public sealed class AuthorizePaymentMethodHandler(
     IJobContractRepository contracts,
     IEscrowPaymentRepository payments,
     IPaymentGateway gateway,
+    IPaymentAuditLog audit,
     INotificationService notifications,
     IUnitOfWork unitOfWork,
     IClock clock,
@@ -110,7 +111,9 @@ public sealed class AuthorizePaymentMethodHandler(
         var request = new AuthorizePaymentRequest(
             payment.AuthorizationIdempotencyKey(), payment.Amount, command.PaymentMethodToken);
         var result = await PaymentGatewayCaller.CallAsync(
-            () => gateway.AuthorizeAsync(request, cancellationToken), logger, "authorize", payment.Id);
+            () => gateway.AuthorizeAsync(request, cancellationToken),
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Authorize, request.IdempotencyKey), audit, clock, logger,
+            cancellationToken);
 
         switch (result.Outcome)
         {
@@ -138,8 +141,9 @@ public sealed class AuthorizePaymentMethodHandler(
     /// </summary>
     private async Task<ErrorOr<Success>> ResolveUnconfirmedAuthorizationAsync(EscrowPayment payment, CancellationToken cancellationToken)
     {
-        var status = await PaymentGatewayCaller.GetStatusAsync(
-            gateway, payment.AuthorizationIdempotencyKey(), logger, payment.Id, cancellationToken);
+        var status = await PaymentGatewayCaller.GetStatusAsync(gateway,
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Authorize, payment.AuthorizationIdempotencyKey()), audit, clock, logger,
+            cancellationToken);
 
         switch (status.Status)
         {
@@ -164,7 +168,9 @@ public sealed class AuthorizePaymentMethodHandler(
     {
         var request = new VoidAuthorizationRequest(payment.VoidIdempotencyKey(), payment.GatewayAuthorizationReference!);
         var result = await PaymentGatewayCaller.CallAsync(
-            () => gateway.VoidAuthorizationAsync(request, cancellationToken), logger, "void", payment.Id);
+            () => gateway.VoidAuthorizationAsync(request, cancellationToken),
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Void, request.IdempotencyKey), audit, clock, logger,
+            cancellationToken);
 
         switch (result.Outcome)
         {

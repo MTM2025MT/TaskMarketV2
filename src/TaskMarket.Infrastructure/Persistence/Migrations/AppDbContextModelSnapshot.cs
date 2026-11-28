@@ -421,6 +421,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<bool>("NeedsAdmin")
                         .HasColumnType("bit");
 
+                    b.Property<int>("RefundAttempt")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("RefundedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -440,6 +443,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("VoidAttempt")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("VoidedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -451,6 +457,64 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("EscrowPayments", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.PaymentAuditEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid?>("AdminAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("AtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("EscrowPaymentId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("FailureCode")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<string>("Operation")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<Guid?>("PayoutId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EscrowPaymentId", "AtUtc");
+
+                    b.HasIndex("PayoutId", "AtUtc");
+
+                    b.ToTable("PaymentAuditEntries", (string)null);
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Finance.Payout", b =>

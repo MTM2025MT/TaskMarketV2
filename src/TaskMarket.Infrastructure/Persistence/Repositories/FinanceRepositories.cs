@@ -6,6 +6,9 @@ namespace TaskMarket.Infrastructure.Persistence.Repositories;
 
 internal sealed class PayoutRepository(AppDbContext dbContext) : IPayoutRepository
 {
+    public Task<Payout?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.Payouts.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
     public Task<Payout?> GetByEscrowPaymentIdAsync(Guid escrowPaymentId, CancellationToken cancellationToken) =>
         dbContext.Payouts.FirstOrDefaultAsync(x => x.EscrowPaymentId == escrowPaymentId, cancellationToken);
 
