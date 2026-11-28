@@ -63,6 +63,9 @@ public interface IEscrowReconciliationReader
 public static class PaymentLocks
 {
     public static string ForContract(Guid jobContractId) => $"job-contract-payment:{jobContractId}";
+
+    /// <summary>D-124: two payouts of one contractor take his open fines one after the other (item P).</summary>
+    public static string ForContractorFines(Guid contractorProfileId) => $"contractor-fines:{contractorProfileId}";
 }
 
 public interface ICustomerWalletRepository
@@ -71,4 +74,15 @@ public interface ICustomerWalletRepository
     Task<CustomerWallet?> GetByCustomerAsync(Guid customerAccountId, CancellationToken cancellationToken);
 
     void Add(CustomerWallet wallet);
+}
+
+public interface IContractorFineRepository
+{
+    /// <summary>One fine per contract (owner rule 6; also a unique index).</summary>
+    Task<bool> ExistsForContractAsync(Guid jobContractId, CancellationToken cancellationToken);
+
+    /// <summary>The contractor's fines that are still open, oldest first (D-124).</summary>
+    Task<IReadOnlyList<ContractorFine>> GetOpenOfContractorAsync(Guid contractorProfileId, CancellationToken cancellationToken);
+
+    void Add(ContractorFine fine);
 }

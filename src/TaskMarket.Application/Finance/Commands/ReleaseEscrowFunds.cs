@@ -35,11 +35,12 @@ public sealed class ReleaseEscrowFundsHandler(
         }
 
         var payment = await payments.GetByJobContractIdAsync(contract.Id, cancellationToken);
-        ErrorOr<Success> result = contract.Status != JobContractStatus.WorkApproved
+        // P19 after approval, and after a ruling for the contractor (D-122): a ruling may release a Frozen escrow (§9).
+        ErrorOr<Success> result = !contract.IsReleaseDue
             ? DomainErrors.JobContract.WorkNotApproved
             : payment is null
                 ? DomainErrors.EscrowPayment.NotFound
-                : payment.Release(contract.Id, contract.Price, clock.UtcNow);
+                : payment.Release(contract.Id, contract.Price, clock.UtcNow, fromDisputeRuling: contract.IsDisputeRuling);
 
         if (result.IsError)
         {

@@ -62,6 +62,16 @@ public interface INotificationService
     Task NotifyDiscountCreditIssuedAsync(
         Guid customerAccountId, decimal amount, decimal balance, CancellationToken cancellationToken);
 
+    /// <summary>2.19 (D-126): tell the other side and every Admin that a dispute was raised.</summary>
+    Task NotifyDisputeRaisedAsync(Guid disputeTicketId, Guid jobContractId, bool raisedByCustomer, CancellationToken cancellationToken);
+
+    /// <summary>2.9 (D-126): tell the contractor about a warning, a fine or a suspension.</summary>
+    Task NotifyContractorPenalizedAsync(
+        Guid contractorAccountId, string level, int penaltyCount, decimal fineAmount, CancellationToken cancellationToken);
+
+    /// <summary>D-125 (D-126): tell the contractor that an Admin lifted his suspension.</summary>
+    Task NotifyContractorSuspensionLiftedAsync(Guid contractorAccountId, CancellationToken cancellationToken);
+
     /// <summary>D-088: alert every Admin account about payments that need a person to check them.</summary>
     Task NotifyAdminsOfPaymentProblemsAsync(IReadOnlyList<PaymentProblem> problems, CancellationToken cancellationToken);
 }
@@ -91,6 +101,9 @@ public enum PaymentProblemKind
 
     /// <summary>A contract ended but its escrow could not be refunded: it was not Funded, or it needs an Admin (D-113).</summary>
     RefundRefused = 8,
+
+    /// <summary>A dispute was raised but its escrow could not be frozen (D-121).</summary>
+    FreezeRefused = 9,
 }
 
 /// <summary>One payment that needs an Admin. Never contains payment method tokens or gateway references.</summary>
@@ -107,4 +120,19 @@ public enum ContractNotice
 
     /// <summary>2.6: both sides; the customer gets everything back, a discount credit, and may repost the task.</summary>
     ContractorNoShow = 3,
+
+    /// <summary>2.18: the contractor, with the dispute deadline.</summary>
+    WorkRejected = 4,
+
+    /// <summary>2.22: both sides; the contractor is paid.</summary>
+    DisputeResolvedForContractor = 5,
+
+    /// <summary>2.22: both sides; the customer gets everything back and may repost the task.</summary>
+    DisputeResolvedForCustomer = 6,
+
+    /// <summary>2.22: both sides; the money is split.</summary>
+    DisputeResolvedWithSplit = 7,
+
+    /// <summary>D-125: both sides; the customer gets everything back and the task is back in his drafts.</summary>
+    CancelledForSuspension = 8,
 }

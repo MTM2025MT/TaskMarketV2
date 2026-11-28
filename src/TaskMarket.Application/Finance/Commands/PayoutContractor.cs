@@ -25,6 +25,7 @@ public sealed record PayoutContractor(Guid EscrowPaymentId, int Attempt) : IComm
 
 public sealed class PayoutContractorHandler(
     IPayoutRepository payouts,
+    IContractorFineRepository fines,
     IEscrowPaymentRepository payments,
     IJobContractRepository contracts,
     IPaymentGateway gateway,
@@ -57,8 +58,16 @@ public sealed class PayoutContractorHandler(
             }
 
             payout = created.Value;
-            payouts.Add(payout);
-            await unitOfWork.SaveChangesAsync(cancellationToken);
+            var taken = await SaveWithFinesAsync(payout, cancellationToken);
+            if (taken.IsError)
+            {
+                return taken.Errors;
+            }
+
+            if (payout.Status == PayoutStatus.PaidOut)
+            {
+                return Result.Success; // fines took everything: nothing to send (D-124)
+            }
         }
         else
         {
@@ -99,6 +108,39 @@ public sealed class PayoutContractorHandler(
         }
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// Owner rule 7 (D-124): the contractor's open fines are taken from the new payout, oldest first, after the platform fee and
+    /// never below 0, in the transaction that saves the payout. A per-contractor lock keeps two payouts of the same contractor from
+    /// taking the same fine (item P); the fines are read after the lock. A payout left at 0 is paid out with no gateway call.
+    /// </summary>
+    private async Task<ErrorOr<Success>> SaveWithFinesAsync(Payout payout, CancellationToken cancellationToken)
+    {
+        await using var transaction = await unitOfWork.BeginExclusiveTransactionAsync(
+            PaymentLocks.ForContractorFines(payout.ContractorProfileId), cancellationToken);
+        var now = clock.UtcNow;
+        var taken = 0m;
+        foreach (var fine in await fines.GetOpenOfContractorAsync(payout.ContractorProfileId, cancellationToken))
+        {
+            taken += fine.Collect(payout.NetAmount - taken, payout.Id, now);
+        }
+
+        if (taken > 0)
+        {
+            var deducted = payout.DeductFines(taken, now);
+            if (deducted.IsError)
+            {
+                return deducted.Errors;
+            }
+
+            payout.CompleteWithoutTransfer(now);
+        }
+
+        payouts.Add(payout);
+        await unitOfWork.SaveChangesAsync(cancellationToken); // unique per escrow: a duplicate payout rolls the fines back too
+        await transaction.CommitAsync(cancellationToken);
         return Result.Success;
     }
 

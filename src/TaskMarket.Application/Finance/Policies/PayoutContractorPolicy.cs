@@ -9,11 +9,16 @@ namespace TaskMarket.Application.Finance.Policies;
 /// P20: when escrow is released, deduct the platform fee and pay the contractor; on failure retry up to PayoutMaxRetries,
 /// then flag for Admin. EscrowReleased -> PayoutContractor (attempt 1); ContractorPayoutFailed while retries remain ->
 /// PayoutContractor (next attempt, new key). A final failure sends nothing: the payout already needs an Admin (D-099).
-/// EscrowPartiallyRefunded (the cancellation fee, D-118) is paid out the same way; EscrowSplit comes in Phase 4c.
+/// EscrowPartiallyRefunded (the cancellation fee, D-118) is paid out the same way; EscrowSplit pays the contractor part of a split (D-122).
 /// </summary>
 public sealed class PayoutContractorPolicy(ISender sender)
-    : IDomainEventHandler<EscrowReleased>, IDomainEventHandler<EscrowPartiallyRefunded>, IDomainEventHandler<ContractorPayoutFailed>
+    : IDomainEventHandler<EscrowReleased>, IDomainEventHandler<EscrowPartiallyRefunded>, IDomainEventHandler<EscrowSplit>,
+      IDomainEventHandler<ContractorPayoutFailed>
 {
+    /// <summary>P20 on EscrowSplit (D-122): the contractor part of a split ruling; nothing when that part is 0.00.</summary>
+    public Task Handle(EscrowSplit domainEvent, CancellationToken cancellationToken) =>
+        domainEvent.ContractorPart > 0 ? PayAsync(domainEvent.EscrowPaymentId, 1, cancellationToken) : Task.CompletedTask;
+
     public Task Handle(EscrowReleased domainEvent, CancellationToken cancellationToken) =>
         PayAsync(domainEvent.EscrowPaymentId, 1, cancellationToken);
 

@@ -3,6 +3,7 @@ using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Common.Events;
 using TaskMarket.Application.Execution.Commands;
 using TaskMarket.Application.Finance.Commands;
+using TaskMarket.Application.Identity.Commands;
 using TaskMarket.Domain.Execution;
 
 namespace TaskMarket.Application.Execution.Policies;
@@ -31,22 +32,28 @@ public sealed class MarkContractorNoShowPolicy(IJobScheduler scheduler, IClock c
 
 /// <summary>
 /// P14: when the contractor is at fault, refund the customer in full and penalize the contractor. TaskCancelledByContractor,
-/// ContractorNoShow -> RefundEscrowInFull. The penalty half (PenalizeContractor) and DisputeResolvedForCustomer come with
-/// Phase 4c.
+/// ContractorNoShow, DisputeResolvedForCustomer -> RefundEscrowInFull, PenalizeContractor. Both commands check the contract and
+/// act once per contract (items G, O).
 /// </summary>
 public sealed class RefundAndPenalizeContractorPolicy(ISender sender)
-    : IDomainEventHandler<TaskCancelledByContractor>, IDomainEventHandler<ContractorNoShow>
+    : IDomainEventHandler<TaskCancelledByContractor>, IDomainEventHandler<ContractorNoShow>,
+      IDomainEventHandler<DisputeResolvedForCustomer>
 {
     public Task Handle(TaskCancelledByContractor domainEvent, CancellationToken cancellationToken) =>
-        RefundAsync(domainEvent.JobContractId, cancellationToken);
+        RefundAndPenalizeAsync(domainEvent.JobContractId, domainEvent.ContractorProfileId, cancellationToken);
 
     public Task Handle(ContractorNoShow domainEvent, CancellationToken cancellationToken) =>
-        RefundAsync(domainEvent.JobContractId, cancellationToken);
+        RefundAndPenalizeAsync(domainEvent.JobContractId, domainEvent.ContractorProfileId, cancellationToken);
 
-    private async Task RefundAsync(Guid jobContractId, CancellationToken cancellationToken)
+    public Task Handle(DisputeResolvedForCustomer domainEvent, CancellationToken cancellationToken) =>
+        RefundAndPenalizeAsync(domainEvent.JobContractId, domainEvent.ContractorProfileId, cancellationToken);
+
+    private async Task RefundAndPenalizeAsync(Guid jobContractId, Guid contractorProfileId, CancellationToken cancellationToken)
     {
-        var result = await sender.Send(RefundEscrowInFull.ForEndedContract(jobContractId), cancellationToken);
-        PolicyCommandFailedException.ThrowIfError(result, nameof(RefundAndPenalizeContractorPolicy));
+        var refunded = await sender.Send(RefundEscrowInFull.ForEndedContract(jobContractId), cancellationToken);
+        PolicyCommandFailedException.ThrowIfError(refunded, nameof(RefundAndPenalizeContractorPolicy));
+        var penalized = await sender.Send(new PenalizeContractor(contractorProfileId, jobContractId), cancellationToken);
+        PolicyCommandFailedException.ThrowIfError(penalized, nameof(RefundAndPenalizeContractorPolicy));
     }
 }
 

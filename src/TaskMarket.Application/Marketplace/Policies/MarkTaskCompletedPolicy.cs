@@ -10,8 +10,12 @@ namespace TaskMarket.Application.Marketplace.Policies;
 /// WorkApproved, WorkAutoApproved -> MarkTaskCompleted.
 /// </summary>
 public sealed class MarkTaskCompletedPolicy(ISender sender)
-    : IDomainEventHandler<WorkApproved>, IDomainEventHandler<WorkAutoApproved>
+    : IDomainEventHandler<WorkApproved>, IDomainEventHandler<WorkAutoApproved>, IDomainEventHandler<DisputeResolvedForContractor>
 {
+    /// <summary>D-122: the contractor won the dispute, so the task is Completed like after an approval.</summary>
+    public Task Handle(DisputeResolvedForContractor domainEvent, CancellationToken cancellationToken) =>
+        CompleteAsync(domainEvent.TaskId, domainEvent.JobContractId, cancellationToken);
+
     public Task Handle(WorkApproved domainEvent, CancellationToken cancellationToken) =>
         CompleteAsync(domainEvent.TaskId, domainEvent.JobContractId, cancellationToken);
 

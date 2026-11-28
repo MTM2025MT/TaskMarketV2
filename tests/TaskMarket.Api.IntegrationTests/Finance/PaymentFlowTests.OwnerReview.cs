@@ -142,6 +142,8 @@ public sealed partial class PaymentFlowTests
                 "api/admin/payouts/{id:guid}/check-gateway",
                 "api/admin/escrow-payments/{id:guid}/record-result",
                 "api/admin/payouts/{id:guid}/record-result",
+                "api/admin/disputes/{id:guid}/resolve",
+                "api/admin/job-contracts/{id:guid}/cancel",
             ],
             ignoreOrder: true);
 
@@ -158,6 +160,12 @@ public sealed partial class PaymentFlowTests
         writeRoutes.ShouldNotContain(r => r.Contains("refund", StringComparison.OrdinalIgnoreCase));
         writeRoutes.ShouldNotContain(r => r.Contains("no-show", StringComparison.OrdinalIgnoreCase));
         writeRoutes.ShouldNotContain(r => r.Contains("credit", StringComparison.OrdinalIgnoreCase));
+
+        // Phase 4c: freeze, split and penalties are System commands; disputes are resolved only by an Admin.
+        writeRoutes.ShouldNotContain(r => r.Contains("freeze", StringComparison.OrdinalIgnoreCase));
+        writeRoutes.ShouldNotContain(r => r.Contains("split", StringComparison.OrdinalIgnoreCase));
+        writeRoutes.ShouldNotContain(r => r.Contains("penal", StringComparison.OrdinalIgnoreCase));
+        writeRoutes.ShouldNotContain(r => r.Contains("resolve", StringComparison.OrdinalIgnoreCase));
         writeRoutes.Where(r => r.Contains("job-contracts", StringComparison.OrdinalIgnoreCase))
             .ShouldBe(
             [
@@ -170,6 +178,8 @@ public sealed partial class PaymentFlowTests
                 "api/job-contracts/{id:guid}/review-customer",
                 "api/job-contracts/{id:guid}/cancel",
                 "api/job-contracts/{id:guid}/withdraw",
+                "api/job-contracts/{id:guid}/reject-work",
+                "api/job-contracts/{id:guid}/dispute",
             ],
             ignoreOrder: true);
     }

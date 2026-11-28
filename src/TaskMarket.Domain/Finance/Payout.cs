@@ -60,6 +60,9 @@ public sealed class Payout : AggregateRoot<Guid>
 {
     public const string OutcomeUnknownCode = "payout_outcome_unknown";
 
+    /// <summary>The reference of a payout that sent nothing because fines took it all (D-124).</summary>
+    public const string NoTransferReference = "no_transfer_all_taken_by_fines";
+
     public Guid EscrowPaymentId { get; private set; }
     public Guid JobContractId { get; private set; }
     public Guid ContractorProfileId { get; private set; }
@@ -73,7 +76,12 @@ public sealed class Payout : AggregateRoot<Guid>
 
     public decimal PlatformFee { get; private set; }
 
-    /// <summary>Gross minus fee: what the contractor receives. Fee + net always equal the gross amount (D-100).</summary>
+    /// <summary>Open fines taken from this payout (owner rule 7, D-124): after the fee, never more than is left.</summary>
+    public decimal FineDeducted { get; private set; }
+
+    /// <summary>
+    /// Gross minus fee minus fines: what the contractor receives. Fee + fines + net always equal the gross amount (D-100, D-124).
+    /// </summary>
     public decimal NetAmount { get; private set; }
 
     public PayoutStatus Status { get; private set; }
@@ -165,6 +173,39 @@ public sealed class Payout : AggregateRoot<Guid>
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// D-124: takes <paramref name="amount"/> of open fines from this payout, before its first gateway call. Refused once a call
+    /// was made or when it would take the payout below 0.
+    /// </summary>
+    public ErrorOr<Success> DeductFines(decimal amount, DateTime nowUtc)
+    {
+        if (amount < 0 || amount > NetAmount)
+        {
+            return DomainErrors.Payout.FineTooLarge;
+        }
+
+        if (Status != PayoutStatus.Paying || Attempt != 1 || RetryCount != 0)
+        {
+            return DomainErrors.Payout.NotWaitingForAdmin;
+        }
+
+        FineDeducted += amount;
+        NetAmount -= amount;
+        Touch(nowUtc);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// D-124: fines took everything, so nothing is sent: PlatformFeeDeducted + ContractorPaidOut (0) with no gateway call.
+    /// </summary>
+    public void CompleteWithoutTransfer(DateTime nowUtc)
+    {
+        if (NetAmount == 0m)
+        {
+            RecordSucceeded(Attempt, NoTransferReference, nowUtc);
+        }
     }
 
     /// <summary>2.25 -> PlatformFeeDeducted + ContractorPaidOut. Does nothing if this attempt was already settled.</summary>

@@ -39,7 +39,9 @@ internal sealed class JobContractReadService(AppDbContext dbContext) : IJobContr
         from e in payments.DefaultIfEmpty()
         join p in dbContext.Payouts.AsNoTracking() on c.Id equals p.JobContractId into payouts
         from p in payouts.DefaultIfEmpty()
-        select new ContractRow(c, t.Title, e, p);
+        join d in dbContext.DisputeTickets.AsNoTracking() on c.Id equals d.JobContractId into disputes
+        from d in disputes.DefaultIfEmpty()
+        select new ContractRow(c, t.Title, e, p, d == null ? null : (Guid?)d.Id);
 
     private async Task<ILookup<Guid, ReviewDto>> ReviewsAsync(List<ContractRow> rows, CancellationToken cancellationToken)
     {
@@ -64,13 +66,13 @@ internal sealed class JobContractReadService(AppDbContext dbContext) : IJobContr
         var payout = p is null
             ? null
             : new PayoutStateDto(p.Status.ToString(), p.GrossAmount, p.PlatformFeePercent, p.PlatformFee, p.NetAmount, p.Attempt,
-                p.PaidOutAtUtc);
+                p.PaidOutAtUtc, p.FineDeducted);
         return new JobContractDto(c.Id, c.TaskId, row.TaskTitle, c.CustomerAccountId, c.ContractorProfileId, c.ContractorAccountId,
             c.Price, c.ScheduledDateUtc, c.Status.ToString(), c.HiredAtUtc, c.PaymentDueAtUtc, c.HireCancelledAtUtc,
             c.FundedAtUtc, c.CreatedAtUtc, c.UpdatedAtUtc, escrow, c.WorkStartedAtUtc, c.WorkCompletedAtUtc, c.AutoApproveAtUtc,
             c.RevisionCount, c.ApprovedAtUtc, c.ApprovedAutomatically, payout, reviews[c.Id].ToList(), c.CancelledAtUtc,
-            c.NoShowAtUtc);
+            c.NoShowAtUtc, c.RejectedAtUtc, c.DisputeWindowEndsAtUtc, row.DisputeTicketId, c.DisputeOutcome?.ToString());
     }
 
-    private sealed record ContractRow(JobContract Contract, string TaskTitle, EscrowPayment? Payment, Payout? Payout);
+    private sealed record ContractRow(JobContract Contract, string TaskTitle, EscrowPayment? Payment, Payout? Payout, Guid? DisputeTicketId);
 }

@@ -39,8 +39,8 @@ public sealed class RefundEscrowInFullHandler(EscrowRefundStep refunds) : IComma
 {
     public ValueTask<ErrorOr<Success>> Handle(RefundEscrowInFull command, CancellationToken cancellationToken) =>
         command.JobContractId is { } contractId
-            ? refunds.StartAsync(contractId, "RefundEscrowInFull", c => c.IsFullRefundDue,
-                (c, p, now) => p.BeginFullRefund(c.Id, now), cancellationToken)
+            ? refunds.StartAsync(contractId, "RefundEscrowInFull", (c, now) => c.IsFullRefundDueAt(now),
+                (c, p, now) => p.BeginFullRefund(c.Id, now, fromDisputeRuling: c.IsDisputeRuling), cancellationToken)
             : refunds.ContinueAsync(command.EscrowPaymentId, cancellationToken);
 }
 
@@ -49,7 +49,7 @@ public sealed class RefundEscrowMinusCancellationFeeHandler(EscrowRefundStep ref
 {
     public ValueTask<ErrorOr<Success>> Handle(RefundEscrowMinusCancellationFee command, CancellationToken cancellationToken) =>
         refunds.StartAsync(command.JobContractId, "RefundEscrowMinusCancellationFee",
-            c => c.Status == JobContractStatus.CancelledByCustomer,
+            (c, _) => c.Status == JobContractStatus.CancelledByCustomer,
             (c, p, now) => p.BeginRefundMinusCancellationFee(c.Id, c.CancelledAtUtc!.Value, c.ScheduledDateUtc,
                 options.Value.CancellationFreeBefore, options.Value.CancellationFeePercent, now),
             cancellationToken);
@@ -76,7 +76,7 @@ public sealed class EscrowRefundStep(
     public async ValueTask<ErrorOr<Success>> StartAsync(
         Guid jobContractId,
         string commandName,
-        Func<JobContract, bool> causeHolds,
+        Func<JobContract, DateTime, bool> causeHolds,
         Func<JobContract, EscrowPayment, DateTime, ErrorOr<bool>> begin,
         CancellationToken cancellationToken)
     {
@@ -90,7 +90,7 @@ public sealed class EscrowRefundStep(
                 return DomainErrors.JobContract.NotFound;
             }
 
-            if (!causeHolds(contract))
+            if (!causeHolds(contract, clock.UtcNow))
             {
                 return Result.Success;
             }
@@ -166,4 +166,19 @@ public sealed class EscrowRefundStep(
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return Result.Success;
     }
+}
+
+/// <summary>
+/// 2.23 System SplitEscrowFunds (calls the gateway for the customer part; sent by P21) -> EscrowSplit (triggers P20). Owner rule
+/// 5 (D-122): contractor part = round(amount × percent / 100), customer part = the rest; the platform fee is taken from the
+/// contractor part only, at payout (D-100). Acts only for a contract resolved with a split (D-041).
+/// </summary>
+public sealed record SplitEscrowFunds(Guid JobContractId) : ICommand<ErrorOr<Success>>;
+
+public sealed class SplitEscrowFundsHandler(EscrowRefundStep refunds) : ICommandHandler<SplitEscrowFunds, ErrorOr<Success>>
+{
+    public ValueTask<ErrorOr<Success>> Handle(SplitEscrowFunds command, CancellationToken cancellationToken) =>
+        refunds.StartAsync(command.JobContractId, "SplitEscrowFunds",
+            (c, _) => c.IsDisputeRuling && c.DisputeOutcome == DisputeOutcome.WithSplit,
+            (c, p, now) => p.BeginSplit(c.Id, c.DisputeContractorPercent!.Value, now), cancellationToken);
 }

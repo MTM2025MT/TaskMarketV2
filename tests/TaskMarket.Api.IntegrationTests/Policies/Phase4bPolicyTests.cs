@@ -78,7 +78,8 @@ public class Phase4bPolicyTests
         await policy.Handle(Withdrawn(), CancellationToken.None);
         await policy.Handle(NoShow(), CancellationToken.None);
 
-        sender.Sent.ShouldBe([RefundEscrowInFull.ForEndedContract(ContractId), RefundEscrowInFull.ForEndedContract(ContractId)]);
+        sender.Sent.Where(c => c is RefundEscrowInFull).ShouldBe(
+            [RefundEscrowInFull.ForEndedContract(ContractId), RefundEscrowInFull.ForEndedContract(ContractId)]);
     }
 
     [Fact]
@@ -106,7 +107,7 @@ public class Phase4bPolicyTests
     public async Task P22_Contractor_cancel_no_show_and_customer_cancel_send_CloseTask()
     {
         var sender = new RecordingSender();
-        var policy = new CloseTaskPolicy(sender);
+        var policy = new CloseTaskPolicy(sender, new FakeJobScheduler());
 
         await policy.Handle(Withdrawn(), CancellationToken.None);
         await policy.Handle(NoShow(), CancellationToken.None);

@@ -228,7 +228,7 @@ public sealed partial class PaymentFlowTests
         funded.Status.ShouldBe(EscrowPaymentStatus.Funded);
         funded.GatewayCaptureReference.ShouldBe("provider-capture-1");
         (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.Funded);
-        factory.Jobs.Scheduled.ShouldNotContain(j => j.Command is RefundEscrowInFull);
+        factory.Jobs.Scheduled.Select(j => j.Command).OfType<RefundEscrowInFull>().ShouldNotContain(r => r.EscrowPaymentId == payment.Id);
     }
 
     [Fact]

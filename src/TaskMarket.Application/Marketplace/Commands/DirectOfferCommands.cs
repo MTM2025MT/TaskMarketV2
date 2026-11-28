@@ -121,6 +121,7 @@ public sealed class SendDirectOfferHandler(
 public abstract class DirectOfferActionHandler<TCommand>(
     IDirectOfferRepository offers,
     ITaskRepository tasks,
+    IContractorProfileRepository profiles,
     IUnitOfWork unitOfWork,
     IClock clock) : ICommandHandler<TCommand, ErrorOr<Success>>
     where TCommand : ICommand<ErrorOr<Success>>
@@ -164,6 +165,12 @@ public abstract class DirectOfferActionHandler<TCommand>(
             {
                 return open.Errors;
             }
+
+            // D-125: a suspended contractor takes no new work, so no offer with him can be accepted.
+            if (await profiles.GetByIdAsync(offer.ContractorProfileId, cancellationToken) is { IsSuspended: true })
+            {
+                return DomainErrors.ContractorProfile.Suspended;
+            }
         }
 
         var result = Act(command, offer, side.Value, clock.UtcNow);
@@ -177,8 +184,8 @@ public abstract class DirectOfferActionHandler<TCommand>(
     }
 }
 
-public sealed class AcceptDirectOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : DirectOfferActionHandler<AcceptDirectOffer>(offers, tasks, unitOfWork, clock)
+public sealed class AcceptDirectOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : DirectOfferActionHandler<AcceptDirectOffer>(offers, tasks, profiles, unitOfWork, clock)
 {
     protected override NegotiationSide? RequiredSide => NegotiationSide.Contractor;
 
@@ -192,8 +199,8 @@ public sealed class AcceptDirectOfferHandler(IDirectOfferRepository offers, ITas
         offer.Accept(nowUtc);
 }
 
-public sealed class DeclineDirectOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : DirectOfferActionHandler<DeclineDirectOffer>(offers, tasks, unitOfWork, clock)
+public sealed class DeclineDirectOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : DirectOfferActionHandler<DeclineDirectOffer>(offers, tasks, profiles, unitOfWork, clock)
 {
     protected override NegotiationSide? RequiredSide => NegotiationSide.Contractor;
 
@@ -205,8 +212,8 @@ public sealed class DeclineDirectOfferHandler(IDirectOfferRepository offers, ITa
         offer.Decline(nowUtc);
 }
 
-public sealed class SubmitCounterOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : DirectOfferActionHandler<SubmitCounterOffer>(offers, tasks, unitOfWork, clock)
+public sealed class SubmitCounterOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : DirectOfferActionHandler<SubmitCounterOffer>(offers, tasks, profiles, unitOfWork, clock)
 {
     protected override Guid ActorOf(SubmitCounterOffer command) => command.ActorAccountId;
 
@@ -216,8 +223,8 @@ public sealed class SubmitCounterOfferHandler(IDirectOfferRepository offers, ITa
         offer.SubmitCounter(side, command.Price, command.ProposedDateUtc, command.Note, nowUtc);
 }
 
-public sealed class AcceptCounterOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : DirectOfferActionHandler<AcceptCounterOffer>(offers, tasks, unitOfWork, clock)
+public sealed class AcceptCounterOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : DirectOfferActionHandler<AcceptCounterOffer>(offers, tasks, profiles, unitOfWork, clock)
 {
     protected override bool AcceptsAgreement => true;
 
@@ -229,8 +236,8 @@ public sealed class AcceptCounterOfferHandler(IDirectOfferRepository offers, ITa
         offer.AcceptCounter(side, nowUtc);
 }
 
-public sealed class RejectCounterOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : DirectOfferActionHandler<RejectCounterOffer>(offers, tasks, unitOfWork, clock)
+public sealed class RejectCounterOfferHandler(IDirectOfferRepository offers, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : DirectOfferActionHandler<RejectCounterOffer>(offers, tasks, profiles, unitOfWork, clock)
 {
     protected override Guid ActorOf(RejectCounterOffer command) => command.ActorAccountId;
 
@@ -240,8 +247,8 @@ public sealed class RejectCounterOfferHandler(IDirectOfferRepository offers, ITa
         offer.RejectCounter(side, nowUtc);
 }
 
-public sealed class EndDirectOfferNegotiationHandler(IDirectOfferRepository offers, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : DirectOfferActionHandler<EndDirectOfferNegotiation>(offers, tasks, unitOfWork, clock)
+public sealed class EndDirectOfferNegotiationHandler(IDirectOfferRepository offers, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : DirectOfferActionHandler<EndDirectOfferNegotiation>(offers, tasks, profiles, unitOfWork, clock)
 {
     protected override Guid ActorOf(EndDirectOfferNegotiation command) => command.ActorAccountId;
 

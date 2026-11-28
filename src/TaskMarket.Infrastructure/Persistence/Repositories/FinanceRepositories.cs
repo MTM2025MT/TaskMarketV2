@@ -44,3 +44,17 @@ internal sealed class CustomerWalletRepository(AppDbContext dbContext) : ICustom
 
     public void Add(CustomerWallet wallet) => dbContext.CustomerWallets.Add(wallet);
 }
+
+internal sealed class ContractorFineRepository(AppDbContext dbContext) : IContractorFineRepository
+{
+    public Task<bool> ExistsForContractAsync(Guid jobContractId, CancellationToken cancellationToken) =>
+        dbContext.ContractorFines.AnyAsync(x => x.JobContractId == jobContractId, cancellationToken);
+
+    public async Task<IReadOnlyList<ContractorFine>> GetOpenOfContractorAsync(Guid contractorProfileId, CancellationToken cancellationToken) =>
+        await dbContext.ContractorFines
+            .Where(x => x.ContractorProfileId == contractorProfileId && x.Status == ContractorFineStatus.Open)
+            .OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
+
+    public void Add(ContractorFine fine) => dbContext.ContractorFines.Add(fine);
+}

@@ -96,11 +96,11 @@ internal sealed class AuthTokenService(
             .Where(a => a.IdentityUserId == identityUserId)
             .Select(a => new { a.Id, a.IsConfirmed })
             .FirstOrDefaultAsync(cancellationToken);
-        var contractorSuspended = account is not null && await dbContext.ContractorProfiles.AsNoTracking()
-            .AnyAsync(p => p.UserAccountId == account.Id && p.IsSuspended, cancellationToken);
 
-        // A suspended contractor or an inactive (unconfirmed / missing) account gets account_valid = false.
-        var accountValid = account is { IsConfirmed: true } && !contractorSuspended;
+        // An inactive (unconfirmed / missing) account gets account_valid = false. A suspended contractor keeps a valid account
+        // (D-125, owner decision; spec section 9 conflict): he must be able to finish his kept contracts and to act as a customer.
+        // Suspension blocks new work in the commands instead.
+        var accountValid = account is { IsConfirmed: true };
 
         var claims = new List<Claim>
         {

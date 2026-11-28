@@ -133,12 +133,7 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
             return;
         }
 
-        var adminEmails = await (
-            from userRole in dbContext.UserRoles.AsNoTracking()
-            join role in dbContext.Roles.AsNoTracking() on userRole.RoleId equals role.Id
-            join user in dbContext.Users.AsNoTracking() on userRole.UserId equals user.Id
-            where role.Name == Roles.Admin && user.Email != null
-            select user.Email!).Distinct().ToListAsync(cancellationToken);
+        var adminEmails = await AdminEmailsAsync(cancellationToken);
 
         var shown = problems.Take(MaxProblemsPerAlert)
             .Select(p => $"- {p.Kind}: contract {p.JobContractId}, escrow payment {p.EscrowPaymentId?.ToString() ?? "none"}. {p.Detail}");
@@ -239,7 +234,7 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
     {
         var payout = await dbContext.Payouts.AsNoTracking()
             .Where(p => p.Id == payoutId)
-            .Select(p => new { p.JobContractId, p.ContractorAccountId, p.NetAmount, p.PlatformFee })
+            .Select(p => new { p.JobContractId, p.ContractorAccountId, p.NetAmount, p.PlatformFee, p.FineDeducted })
             .FirstOrDefaultAsync(cancellationToken);
         var contract = payout is null ? null : await ContractPartiesAsync(payout.JobContractId, cancellationToken);
         if (payout is null || contract is null)
@@ -249,7 +244,10 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
 
         var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
         await SendIfKnownAsync(payout.ContractorAccountId, "You have been paid",
-            $"We sent you {payout.NetAmount:0.00} for \"{title}\" (platform fee {payout.PlatformFee:0.00}).", cancellationToken);
+            payout.FineDeducted > 0
+                ? $"We sent you {payout.NetAmount:0.00} for \"{title}\" (platform fee {payout.PlatformFee:0.00}, open fines taken "
+                  + $"{payout.FineDeducted:0.00})."
+                : $"We sent you {payout.NetAmount:0.00} for \"{title}\" (platform fee {payout.PlatformFee:0.00}).", cancellationToken);
     }
 
     public async Task NotifyContractNoticeAsync(Guid jobContractId, ContractNotice notice, CancellationToken cancellationToken)
@@ -261,8 +259,38 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
         }
 
         var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        var deadline = await dbContext.JobContracts.AsNoTracking().Where(c => c.Id == jobContractId)
+            .Select(c => c.DisputeWindowEndsAtUtc).FirstOrDefaultAsync(cancellationToken);
         var (customerSubject, customerText, contractorSubject, contractorText) = notice switch
         {
+            ContractNotice.WorkRejected => (
+                (string?)null,
+                (string?)null,
+                "Your work was rejected",
+                $"The customer rejected your work on \"{title}\". If you do not agree, raise a dispute before "
+                + $"{deadline:yyyy-MM-dd HH:mm} UTC; otherwise the customer is refunded in full."),
+            ContractNotice.DisputeResolvedForContractor => (
+                "The dispute was decided",
+                $"Our team decided the dispute about \"{title}\" for the contractor. The payment is released to the contractor.",
+                "The dispute was decided for you",
+                $"Our team decided the dispute about \"{title}\" for you. The payment is on its way."),
+            ContractNotice.DisputeResolvedForCustomer => (
+                "The dispute was decided for you",
+                $"Our team decided the dispute about \"{title}\" for you. Your payment is refunded in full. The task is closed; "
+                + "you can repost it.",
+                "The dispute was decided",
+                $"Our team decided the dispute about \"{title}\" for the customer, who gets a full refund. This counts as a penalty."),
+            ContractNotice.DisputeResolvedWithSplit => (
+                "The dispute was decided",
+                $"Our team split the payment for \"{title}\": your part is refunded to you. The task is closed; you can repost it.",
+                "The dispute was decided",
+                $"Our team split the payment for \"{title}\": your part is paid out to you."),
+            ContractNotice.CancelledForSuspension => (
+                "Your job was cancelled",
+                $"The contractor of \"{title}\" can no longer take the job, so it was cancelled. Your payment is refunded in full "
+                + "and the task is back in your drafts: you can publish it again.",
+                "A job was cancelled",
+                $"Because your account is suspended, \"{title}\" was cancelled and the customer is refunded in full."),
             ContractNotice.CancelledByCustomer => (
                 "Your job was cancelled",
                 $"You cancelled \"{title}\". Your payment is returned to you; if you cancelled late, the cancellation fee is kept "
@@ -282,9 +310,55 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
                 $"You did not start \"{title}\" in time, so it was marked as a no-show and the customer gets a full refund."),
         };
 
-        await SendIfKnownAsync(contract.CustomerAccountId, customerSubject, customerText, cancellationToken);
+        if (customerSubject is not null)
+        {
+            await SendIfKnownAsync(contract.CustomerAccountId, customerSubject, customerText!, cancellationToken);
+        }
+
         await SendIfKnownAsync(contract.ContractorAccountId, contractorSubject, contractorText, cancellationToken);
     }
+
+    public async Task NotifyDisputeRaisedAsync(
+        Guid disputeTicketId, Guid jobContractId, bool raisedByCustomer, CancellationToken cancellationToken)
+    {
+        var contract = await ContractPartiesAsync(jobContractId, cancellationToken);
+        if (contract is null)
+        {
+            return;
+        }
+
+        var title = await TaskTitleAsync(contract.TaskId, cancellationToken);
+        await SendIfKnownAsync(raisedByCustomer ? contract.ContractorAccountId : contract.CustomerAccountId, "A dispute was raised",
+            $"The {(raisedByCustomer ? "customer" : "contractor")} raised a dispute about \"{title}\". The payment is held until our "
+            + "team decides. You can add your side (text and links) to the dispute.", cancellationToken);
+
+        var admins = await AdminEmailsAsync(cancellationToken);
+        foreach (var admin in admins)
+        {
+            await SendAsync(admin, "A dispute needs a decision",
+                $"Dispute {disputeTicketId} about contract {jobContractId} (\"{title}\") was raised by the "
+                + $"{(raisedByCustomer ? "customer" : "contractor")}. Read the evidence and the chat, then resolve it.",
+                cancellationToken);
+        }
+    }
+
+    public Task NotifyContractorPenalizedAsync(
+        Guid contractorAccountId, string level, int penaltyCount, decimal fineAmount, CancellationToken cancellationToken) =>
+        level switch
+        {
+            "Warning" => SendIfKnownAsync(contractorAccountId, "You received a warning",
+                $"You received a warning (penalty {penaltyCount}). Further penalties lead to fines and a suspension.", cancellationToken),
+            "Fine" => SendIfKnownAsync(contractorAccountId, "You received a fine",
+                $"You received a fine of {fineAmount:0.00} (penalty {penaltyCount}). It is taken from your next payouts.",
+                cancellationToken),
+            _ => SendIfKnownAsync(contractorAccountId, "Your account is suspended",
+                $"Your account is suspended (penalty {penaltyCount}). You cannot take new work. Started jobs and jobs scheduled soon "
+                + "stay with you; your other jobs are cancelled and their customers refunded.", cancellationToken),
+        };
+
+    public Task NotifyContractorSuspensionLiftedAsync(Guid contractorAccountId, CancellationToken cancellationToken) =>
+        SendIfKnownAsync(contractorAccountId, "Your suspension was lifted",
+            "Our team lifted your suspension. You can take new work again.", cancellationToken);
 
     public async Task NotifyStartWorkReminderAsync(Guid jobContractId, DateTime noShowAtUtc, CancellationToken cancellationToken)
     {
@@ -320,6 +394,14 @@ internal sealed class EmailNotificationService(AppDbContext dbContext, IEmailSen
         SendIfKnownAsync(customerAccountId, "You received a discount credit",
             $"We are sorry the contractor did not show up. You received a discount credit of {amount:0.00}; your balance is "
             + $"{balance:0.00}.", cancellationToken);
+
+    private async Task<List<string>> AdminEmailsAsync(CancellationToken cancellationToken) =>
+        await (
+            from userRole in dbContext.UserRoles.AsNoTracking()
+            join role in dbContext.Roles.AsNoTracking() on userRole.RoleId equals role.Id
+            join user in dbContext.Users.AsNoTracking() on userRole.UserId equals user.Id
+            where role.Name == Roles.Admin && user.Email != null
+            select user.Email!).Distinct().ToListAsync(cancellationToken);
 
     private Task<ContractParties?> ContractPartiesAsync(Guid jobContractId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.AsNoTracking()
