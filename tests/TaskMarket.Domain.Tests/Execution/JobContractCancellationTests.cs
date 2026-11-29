@@ -44,8 +44,8 @@ public class JobContractCancellationTests
         contract.Status.ShouldBe(JobContractStatus.CancelledByCustomer);
         contract.CancelledAtUtc.ShouldBe(at);
         contract.IsActive.ShouldBeFalse();
-        contract.HasEndedWithoutApproval.ShouldBeTrue();
-        contract.IsFullRefundDue.ShouldBeFalse(); // the customer's choice: the fee rule applies (P13)
+        contract.HasEndedWithoutApprovalAt(Now).ShouldBeTrue();
+        contract.IsFullRefundDueAt(Now).ShouldBeFalse(); // the customer's choice: the fee rule applies (P13)
         var cancelled = contract.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskCancelledByCustomer>();
         cancelled.CancelledAtUtc.ShouldBe(at);
         cancelled.ScheduledDateUtc.ShouldBe(Scheduled);
@@ -97,8 +97,8 @@ public class JobContractCancellationTests
         contract.WithdrawFromTask(Now).IsError.ShouldBeFalse();
 
         contract.Status.ShouldBe(JobContractStatus.CancelledByContractor);
-        contract.IsFullRefundDue.ShouldBeTrue();
-        contract.HasEndedWithoutApproval.ShouldBeTrue();
+        contract.IsFullRefundDueAt(Now).ShouldBeTrue();
+        contract.HasEndedWithoutApprovalAt(Now).ShouldBeTrue();
         contract.IsActive.ShouldBeFalse();
         contract.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<TaskCancelledByContractor>();
     }
@@ -135,7 +135,7 @@ public class JobContractCancellationTests
         contract.MarkContractorNoShow(Scheduled + Grace).IsError.ShouldBeFalse();
 
         contract.Status.ShouldBe(JobContractStatus.ContractorNoShow);
-        contract.IsFullRefundDue.ShouldBeTrue();
+        contract.IsFullRefundDueAt(Now).ShouldBeTrue();
         contract.IsActive.ShouldBeFalse();
         contract.DomainEvents.ShouldHaveSingleItem().ShouldBeOfType<ContractorNoShow>().ScheduledDateUtc.ShouldBe(Scheduled);
     }

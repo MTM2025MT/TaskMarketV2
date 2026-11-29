@@ -32,11 +32,13 @@ public sealed class ContractScenarios(TaskMarketApiFactory factory)
     public MarketplaceOptions Marketplace => factory.Services.GetRequiredService<IOptions<MarketplaceOptions>>().Value;
 
     /// <summary>Direct offer → accepted → P7 hires. The job is <paramref name="scheduledIn"/> from now (default 7 days).</summary>
-    public async Task<TestHire> HireAsync(decimal price = Price, TimeSpan? scheduledIn = null)
+    public async Task<TestHire> HireAsync(decimal price = Price, TimeSpan? scheduledIn = null, TestHire? sameContractorAs = null)
     {
         var city = TaskMarketApiFactory.NewCity();
         var (customer, customerId) = await factory.CreateCustomerAsync();
-        var (contractor, contractorId, profileId) = await factory.CreateActiveContractorAsync(city, [Plumbing]);
+        var (contractor, contractorId, profileId) = sameContractorAs is { } other
+            ? (other.Contractor, other.ContractorId, other.ProfileId)
+            : await factory.CreateActiveContractorAsync(city, [Plumbing]);
         var scheduled = factory.Clock.UtcNow + (scheduledIn ?? TimeSpan.FromDays(7));
         var draft = await customer.PostAsJsonAsync("/api/tasks",
             new TaskDraftRequest("Fix tap", null, Plumbing, city, "Main Street 1", "1", null, scheduled, null, null));
@@ -61,9 +63,9 @@ public sealed class ContractScenarios(TaskMarketApiFactory factory)
         (await ContractAsync(hire)).Status.ShouldBe(JobContractStatus.Funded);
     }
 
-    public async Task<TestHire> FundedHireAsync(decimal price = Price, TimeSpan? scheduledIn = null)
+    public async Task<TestHire> FundedHireAsync(decimal price = Price, TimeSpan? scheduledIn = null, TestHire? sameContractorAs = null)
     {
-        var hire = await HireAsync(price, scheduledIn);
+        var hire = await HireAsync(price, scheduledIn, sameContractorAs);
         await FundAsync(hire);
         return hire;
     }
@@ -154,6 +156,30 @@ public sealed class ContractScenarios(TaskMarketApiFactory factory)
         (await TaskAsync(hire)).Status.ShouldBe(TaskItemStatus.Published);
     }
 
+    /// <summary>Gives the contractor <paramref name="count"/> earlier penalties, so the next one is number count + 1.</summary>
+    public Task SetPenaltyCountAsync(TestHire hire, int count) =>
+        factory.WithDbAsync(db => db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE ContractorProfiles SET PenaltyCount = {count} WHERE Id = {hire.ProfileId}"));
+
+    public Task<Domain.Identity.ContractorProfile> ProfileAsync(TestHire hire) =>
+        factory.WithDbAsync(db => db.ContractorProfiles.AsNoTracking().SingleAsync(p => p.Id == hire.ProfileId));
+
+    public Task<List<ContractorFine>> FinesAsync(TestHire hire) =>
+        factory.WithDbAsync(db => db.ContractorFines.AsNoTracking().Where(f => f.ContractorProfileId == hire.ProfileId).ToListAsync());
+
+    /// <summary>Sends a System command; a loser of a rowversion race is sent once more, as the outbox or Hangfire would.</summary>
+    public async Task<ErrorOr<Success>> SendWithRetryAsync(ICommand<ErrorOr<Success>> command)
+    {
+        try
+        {
+            return await SendAsync(command);
+        }
+        catch (DbUpdateException)
+        {
+            return await SendAsync(command);
+        }
+    }
+
     /// <summary>Sends a System command and checks it reports success.</summary>
     public async Task SendOkAsync(ICommand<ErrorOr<Success>> command) => (await SendAsync(command)).IsError.ShouldBeFalse();
 
@@ -163,4 +189,35 @@ public sealed class ContractScenarios(TaskMarketApiFactory factory)
     public static RefundEscrowInFull FullRefundFor(TestHire hire) => RefundEscrowInFull.ForEndedContract(hire.ContractId);
 
     public static CloseTask CloseTaskFor(TestHire hire) => new(hire.TaskId, hire.ContractId);
+}
+
+/// <summary>Phase 4c steps: completed work, disputes, rulings and penalties.</summary>
+public static class DisputeScenarioSteps
+{
+    /// <summary>Paid, started and completed: the work waits for the customer.</summary>
+    public static async Task<TestHire> CompletedHireAsync(
+        this ContractScenarios s, decimal price = ContractScenarios.Price, TestHire? sameContractorAs = null)
+    {
+        var hire = await s.FundedHireAsync(price, sameContractorAs: sameContractorAs);
+        (await s.PostAsync(hire.Contractor, hire, "start-work")).EnsureSuccessStatusCode();
+        (await s.PostAsync(hire.Contractor, hire, "complete-work")).EnsureSuccessStatusCode();
+        return hire;
+    }
+
+    public static Task<HttpResponseMessage> DisputeAsync(this ContractScenarios s, HttpClient client, TestHire hire,
+        string text = "The work does not match what we agreed.", params string[] urls) =>
+        client.PostAsJsonAsync($"/api/job-contracts/{hire.ContractId}/dispute",
+            new DisputeEvidenceRequest(text, urls.Length == 0 ? ["https://photos.example/before.jpg"] : urls));
+
+    public static async Task<Guid> RaiseDisputeAsync(this ContractScenarios s, HttpClient client, TestHire hire)
+    {
+        var response = await s.DisputeAsync(client, hire);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<Application.Execution.Commands.RaiseDisputeResult>())!.DisputeTicketId;
+    }
+
+    public static Task<HttpResponseMessage> ResolveAsync(
+        this ContractScenarios s, HttpClient admin, Guid disputeId, string outcome, int? contractorPercent = null) =>
+        admin.PostAsJsonAsync($"/api/admin/disputes/{disputeId}/resolve",
+            new { outcome, contractorPercent, note = "Decided after reading the evidence and the chat." });
 }

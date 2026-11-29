@@ -42,7 +42,7 @@ public sealed class CloseTaskHandler(
         }
 
         var contract = await contracts.GetByIdAsync(command.JobContractId, cancellationToken);
-        if (contract is null || contract.TaskId != task.Id || !contract.HasEndedWithoutApproval)
+        if (contract is null || contract.TaskId != task.Id || !contract.HasEndedWithoutApprovalAt(clock.UtcNow))
         {
             return Result.Success; // not this task's ended contract: nothing to do
         }

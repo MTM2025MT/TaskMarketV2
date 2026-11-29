@@ -62,7 +62,23 @@ internal sealed class JobContractRepository(AppDbContext dbContext) : IJobContra
         dbContext.JobContracts.AnyAsync(
             x => x.TaskId == taskId && !JobContract.EndedStatuses.Contains(x.Status), cancellationToken);
 
+    public async Task<IReadOnlyList<JobContract>> GetFundedOfContractorAsync(Guid contractorProfileId, CancellationToken cancellationToken) =>
+        await dbContext.JobContracts
+            .Where(x => x.ContractorProfileId == contractorProfileId && x.Status == JobContractStatus.Funded)
+            .ToListAsync(cancellationToken);
+
     public void Add(JobContract contract) => dbContext.JobContracts.Add(contract);
+}
+
+internal sealed class DisputeTicketRepository(AppDbContext dbContext) : IDisputeTicketRepository
+{
+    public Task<DisputeTicket?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+        dbContext.DisputeTickets.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+
+    public Task<DisputeTicket?> GetByJobContractIdAsync(Guid jobContractId, CancellationToken cancellationToken) =>
+        dbContext.DisputeTickets.FirstOrDefaultAsync(x => x.JobContractId == jobContractId, cancellationToken);
+
+    public void Add(DisputeTicket ticket) => dbContext.DisputeTickets.Add(ticket);
 }
 
 internal sealed class ReviewRepository(AppDbContext dbContext) : IReviewRepository

@@ -29,6 +29,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     public DbSet<Payout> Payouts => Set<Payout>();
     public DbSet<PaymentAuditEntry> PaymentAuditEntries => Set<PaymentAuditEntry>();
     public DbSet<CustomerWallet> CustomerWallets => Set<CustomerWallet>();
+    public DbSet<ContractorFine> ContractorFines => Set<ContractorFine>();
+    public DbSet<DisputeTicket> DisputeTickets => Set<DisputeTicket>();
     public DbSet<Review> Reviews => Set<Review>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
     public DbSet<OutboxMessageConsumer> OutboxMessageConsumers => Set<OutboxMessageConsumer>();

@@ -84,6 +84,15 @@ public sealed class AdminContractorProfilesController(ISender sender) : ApiContr
         return result.Match(_ => NoContent(), Problem);
     }
 
+    /// <summary>Lift a suspension (D-125). The contractor can take new work again; his penalty count stays.</summary>
+    [HttpPost("{id:guid}/lift-suspension")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> LiftSuspension(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new LiftContractorSuspension(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
     /// <summary>0.7 RejectContractorIdentity.</summary>
     [HttpPost("{id:guid}/reject")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

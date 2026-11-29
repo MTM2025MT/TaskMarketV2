@@ -120,3 +120,13 @@ public sealed record EscrowPartiallyRefunded(
     Guid CustomerAccountId,
     decimal RefundedAmount,
     decimal ContractorShare) : DomainEvent;
+
+/// <summary>2.20 FreezeEscrow (P18): a dispute is open; only the ruling may move the money (§9).</summary>
+public sealed record EscrowFrozen(Guid EscrowPaymentId, Guid JobContractId, Guid CustomerAccountId, decimal Amount) : DomainEvent;
+
+/// <summary>
+/// 2.23 SplitEscrowFunds (triggers P20): <paramref name="CustomerPart"/> went back to the customer, <paramref name="ContractorPart"/>
+/// is paid out to the contractor. They add up to the escrow (owner rule 5, D-122).
+/// </summary>
+public sealed record EscrowSplit(
+    Guid EscrowPaymentId, Guid JobContractId, Guid CustomerAccountId, decimal CustomerPart, decimal ContractorPart) : DomainEvent;

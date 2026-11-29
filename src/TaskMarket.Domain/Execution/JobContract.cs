@@ -34,6 +34,34 @@ public enum JobContractStatus
 
     /// <summary>2.6 MarkContractorNoShow: still Funded at NoShowAtUtc (D-114). Terminal.</summary>
     ContractorNoShow = 9,
+
+    /// <summary>
+    /// 2.18 RejectWork. Either side may raise a dispute until DisputeWindowEndsAtUtc; without one the rejection stands: full
+    /// refund, no penalty, task Closed (owner rule 1, D-119). The auto-approve timer does nothing here (D-120).
+    /// </summary>
+    WorkRejected = 10,
+
+    /// <summary>2.21 MarkContractDisputed: the §6 "disputed flag" as a status (D-121). Stops auto-approve and the P17 refund.</summary>
+    Disputed = 11,
+
+    /// <summary>2.22 ResolveDispute by an Admin; <see cref="JobContract.DisputeOutcome"/> says how (D-122). Terminal.</summary>
+    DisputeResolved = 12,
+
+    /// <summary>Cancelled because the contractor was suspended, by the system or an Admin (D-125). Terminal.</summary>
+    CancelledForSuspension = 13,
+}
+
+/// <summary>2.22 ResolveDispute (owner rule 5, D-122).</summary>
+public enum DisputeOutcome
+{
+    /// <summary>Release and payout to the contractor.</summary>
+    ForContractor = 1,
+
+    /// <summary>Full refund to the customer, contractor penalized, task Closed.</summary>
+    ForCustomer = 2,
+
+    /// <summary>Customer part refunded, contractor part paid out (contractor percent 1–99).</summary>
+    WithSplit = 3,
 }
 
 /// <summary>Where the agreement came from.</summary>
@@ -77,7 +105,8 @@ public sealed record ContractMarkedFunded(
     Guid EscrowPaymentId,
     decimal Amount,
     DateTime? ScheduledDateUtc = null,
-    DateTime? NoShowAtUtc = null) : DomainEvent;
+    DateTime? NoShowAtUtc = null,
+    Guid? ContractorProfileId = null) : DomainEvent;
 
 /// <summary>2.4 CancelTask (triggers P13 and P22, D-116). <paramref name="CancelledAtUtc"/> decides the fee (D-113).</summary>
 public sealed record TaskCancelledByCustomer(
@@ -110,6 +139,35 @@ public sealed record ContractorNoShow(
     Guid ContractorAccountId,
     decimal Price,
     DateTime ScheduledDateUtc) : DomainEvent;
+
+/// <summary>
+/// 2.18 RejectWork (triggers P17 and P22 at <paramref name="DisputeWindowEndsAtUtc"/>, D-119). Until then either side may raise
+/// a dispute.
+/// </summary>
+public sealed record WorkRejected(
+    Guid JobContractId,
+    Guid TaskId,
+    Guid CustomerAccountId,
+    Guid ContractorProfileId,
+    Guid ContractorAccountId,
+    decimal Price,
+    DateTime DisputeWindowEndsAtUtc) : DomainEvent;
+
+/// <summary>2.21 MarkContractDisputed (D-121): stops auto-approve and the refund of a rejection.</summary>
+public sealed record ContractMarkedDisputed(Guid JobContractId, Guid TaskId, Guid DisputeTicketId) : DomainEvent;
+
+/// <summary>
+/// D-125: the contract of a suspended contractor was cancelled, by the suspension sweep or by an Admin
+/// (<paramref name="CancelledByAdminAccountId"/>). Full refund, no fee, no penalty, task back to Draft.
+/// </summary>
+public sealed record ContractCancelledForSuspension(
+    Guid JobContractId,
+    Guid TaskId,
+    Guid CustomerAccountId,
+    Guid ContractorProfileId,
+    Guid ContractorAccountId,
+    decimal Price,
+    Guid? CancelledByAdminAccountId) : DomainEvent;
 
 /// <summary>D-114 (owner addition): at ScheduledDate the contractor is reminded to press StartWork before NoShowAtUtc.</summary>
 public sealed record StartWorkReminderDue(
@@ -227,24 +285,64 @@ public sealed class JobContract : AggregateRoot<Guid>
     public static readonly JobContractStatus[] EndedStatuses =
     [
         JobContractStatus.HireCancelled, JobContractStatus.CancelledByCustomer, JobContractStatus.CancelledByContractor,
-        JobContractStatus.ContractorNoShow,
+        JobContractStatus.ContractorNoShow, JobContractStatus.WorkRejected, JobContractStatus.DisputeResolved,
+        JobContractStatus.CancelledForSuspension,
     ];
 
-    /// <summary>Active until it ends. An approved contract stays active: its task stays with its contractor.</summary>
+    /// <summary>2.18: when the customer rejected the work.</summary>
+    public DateTime? RejectedAtUtc { get; private set; }
+
+    /// <summary>Rejection + DisputeWindowAfterRejection, fixed at the rejection (D-119).</summary>
+    public DateTime? DisputeWindowEndsAtUtc { get; private set; }
+
+    public DateTime? DisputedAtUtc { get; private set; }
+    public DisputeOutcome? DisputeOutcome { get; private set; }
+
+    /// <summary>The contractor's percent of a split ruling (1–99), D-122.</summary>
+    public int? DisputeContractorPercent { get; private set; }
+
+    public DateTime? DisputeResolvedAtUtc { get; private set; }
+
+    /// <summary>D-125: the Admin who cancelled this contract of a suspended contractor (null for the system sweep).</summary>
+    public Guid? CancelledByAdminAccountId { get; private set; }
+
+    /// <summary>
+    /// Active until it ends. An approved contract stays active: its task stays with its contractor. A rejected contract is not
+    /// active (its contractor no longer sees the address); a dispute makes it active again until the ruling.
+    /// </summary>
     public bool IsActive => !EndedStatuses.Contains(Status);
 
-    /// <summary>
-    /// D-116: the contract ended after funding without approved work, so its task is closed (CloseTask, 2.11) and the customer
-    /// may repost it.
-    /// </summary>
-    public bool HasEndedWithoutApproval => Status is JobContractStatus.CancelledByCustomer
-        or JobContractStatus.CancelledByContractor or JobContractStatus.ContractorNoShow;
+    /// <summary>D-119: rejected and nobody raised a dispute before the window ended: the rejection stands.</summary>
+    public bool RejectionStandsAt(DateTime nowUtc) =>
+        Status == JobContractStatus.WorkRejected && nowUtc >= DisputeWindowEndsAtUtc;
 
     /// <summary>
-    /// P14 (D-113, D-114): the contractor is at fault, so the whole escrow goes back to the customer (RefundEscrowInFull).
-    /// The refund reads the escrow for the money (D-089); this is only the cause.
+    /// D-116: the contract ended after funding without work paid to the contractor in full, so its task is closed (CloseTask,
+    /// 2.11) and the customer may repost it: cancel, withdrawal, no-show, a rejection that stands, a ruling for the customer
+    /// or a split.
     /// </summary>
-    public bool IsFullRefundDue => Status is JobContractStatus.CancelledByContractor or JobContractStatus.ContractorNoShow;
+    public bool HasEndedWithoutApprovalAt(DateTime nowUtc) =>
+        Status is JobContractStatus.CancelledByCustomer or JobContractStatus.CancelledByContractor or JobContractStatus.ContractorNoShow
+        || (Status == JobContractStatus.DisputeResolved && DisputeOutcome != Execution.DisputeOutcome.ForContractor)
+        || RejectionStandsAt(nowUtc);
+
+    /// <summary>
+    /// The whole escrow goes back to the customer (RefundEscrowInFull): the contractor is at fault (P14, D-113, D-114), the
+    /// customer won the dispute (D-122), the rejection stands (P17, D-119), or the contractor was suspended (D-125). The
+    /// refund reads the escrow for the money (D-089); this is only the cause.
+    /// </summary>
+    public bool IsFullRefundDueAt(DateTime nowUtc) =>
+        Status is JobContractStatus.CancelledByContractor or JobContractStatus.ContractorNoShow
+            or JobContractStatus.CancelledForSuspension
+        || (Status == JobContractStatus.DisputeResolved && DisputeOutcome == Execution.DisputeOutcome.ForCustomer)
+        || RejectionStandsAt(nowUtc);
+
+    /// <summary>P19: the escrow is released after approval, or after a ruling for the contractor (D-122).</summary>
+    public bool IsReleaseDue => Status == JobContractStatus.WorkApproved
+        || (Status == JobContractStatus.DisputeResolved && DisputeOutcome == Execution.DisputeOutcome.ForContractor);
+
+    /// <summary>The money decision comes from a ruling: a Frozen escrow may then be released, refunded or split (§9).</summary>
+    public bool IsDisputeRuling => Status == JobContractStatus.DisputeResolved;
 
     private JobContract() { } // EF Core
 
@@ -383,7 +481,8 @@ public sealed class JobContract : AggregateRoot<Guid>
         Status = JobContractStatus.Funded;
         FundedAtUtc = nowUtc;
         NoShowAtUtc = (nowUtc > ScheduledDateUtc ? nowUtc : ScheduledDateUtc) + noShowGracePeriod;
-        AddDomainEvent(new ContractMarkedFunded(Id, TaskId, escrowPaymentId, escrowAmount, ScheduledDateUtc, NoShowAtUtc)
+        AddDomainEvent(new ContractMarkedFunded(Id, TaskId, escrowPaymentId, escrowAmount, ScheduledDateUtc, NoShowAtUtc,
+            ContractorProfileId)
         {
             OccurredOnUtc = nowUtc,
         });
@@ -470,6 +569,108 @@ public sealed class JobContract : AggregateRoot<Guid>
 
         StartWorkReminderSentAtUtc = nowUtc;
         AddDomainEvent(new StartWorkReminderDue(Id, TaskId, ContractorAccountId, ScheduledDateUtc, NoShowAtUtc.Value)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.18 Customer RejectWork -> WorkRejected (triggers P17 and P22 at the window end). Only in WorkCompleted (§9). The
+    /// auto-approve deadline is cleared, so the old P16 timer does nothing (owner rule 2, D-120).
+    /// </summary>
+    public ErrorOr<Success> RejectWork(TimeSpan disputeWindow, DateTime nowUtc)
+    {
+        if (Status != JobContractStatus.WorkCompleted)
+        {
+            return DomainErrors.JobContract.WorkNotCompleted;
+        }
+
+        Status = JobContractStatus.WorkRejected;
+        RejectedAtUtc = nowUtc;
+        DisputeWindowEndsAtUtc = nowUtc + disputeWindow;
+        AutoApproveAtUtc = null;
+        AddDomainEvent(new WorkRejected(Id, TaskId, CustomerAccountId, ContractorProfileId, ContractorAccountId, Price,
+            DisputeWindowEndsAtUtc.Value)
+        {
+            OccurredOnUtc = nowUtc,
+        });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// §9 RaiseDispute: only when the contract is WorkCompleted, or WorkRejected before the dispute window ends (D-121).
+    /// </summary>
+    public ErrorOr<Success> EnsureCanBeDisputed(DateTime nowUtc) => Status switch
+    {
+        JobContractStatus.WorkCompleted => Result.Success,
+        JobContractStatus.WorkRejected when nowUtc < DisputeWindowEndsAtUtc => Result.Success,
+        JobContractStatus.WorkRejected => DomainErrors.JobContract.DisputeWindowClosed,
+        JobContractStatus.Disputed or JobContractStatus.DisputeResolved => DomainErrors.Dispute.AlreadyExists,
+        _ => DomainErrors.JobContract.CannotDispute,
+    };
+
+    /// <summary>
+    /// 2.21 MarkContractDisputed -> ContractMarkedDisputed. Done by RaiseDispute in the same transaction (D-121), so approve,
+    /// auto-approve and the P17 refund see it at once; P18's later MarkContractDisputed then does nothing, also after the ruling.
+    /// </summary>
+    public ErrorOr<Success> MarkDisputed(Guid disputeTicketId, DateTime nowUtc)
+    {
+        if (Status is JobContractStatus.Disputed or JobContractStatus.DisputeResolved)
+        {
+            return Result.Success;
+        }
+
+        var allowed = EnsureCanBeDisputed(nowUtc);
+        if (allowed.IsError)
+        {
+            return allowed.Errors;
+        }
+
+        Status = JobContractStatus.Disputed;
+        DisputedAtUtc = nowUtc;
+        AutoApproveAtUtc = null;
+        AddDomainEvent(new ContractMarkedDisputed(Id, TaskId, disputeTicketId) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// The contract takes the Admin's ruling in the ruling's transaction (D-122). Raises no event of its own: the DisputeTicket
+    /// raises the §7 event (like D-035).
+    /// </summary>
+    public ErrorOr<Success> RecordDisputeRuling(DisputeOutcome outcome, int? contractorPercent, DateTime nowUtc)
+    {
+        if (Status != JobContractStatus.Disputed)
+        {
+            return DomainErrors.JobContract.NotDisputed;
+        }
+
+        Status = JobContractStatus.DisputeResolved;
+        DisputeOutcome = outcome;
+        DisputeContractorPercent = outcome == Execution.DisputeOutcome.WithSplit ? contractorPercent : null;
+        DisputeResolvedAtUtc = nowUtc;
+        Touch(nowUtc);
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// D-125: cancel a contract of a suspended contractor, by the sweep (<paramref name="adminAccountId"/> null; only Funded
+    /// contracts outside the keep window are sent) or by an Admin (any contract after funding and before approval, not in a
+    /// dispute or rejection). Full refund follows, no fee, no penalty, task back to Draft.
+    /// </summary>
+    public ErrorOr<Success> CancelForSuspension(Guid? adminAccountId, DateTime nowUtc)
+    {
+        if (Status is not (JobContractStatus.Funded or JobContractStatus.WorkStarted or JobContractStatus.WorkCompleted))
+        {
+            return DomainErrors.JobContract.CannotCancel;
+        }
+
+        Status = JobContractStatus.CancelledForSuspension;
+        CancelledAtUtc = nowUtc;
+        CancelledByAdminAccountId = adminAccountId;
+        AutoApproveAtUtc = null;
+        AddDomainEvent(new ContractCancelledForSuspension(Id, TaskId, CustomerAccountId, ContractorProfileId, ContractorAccountId,
+            Price, adminAccountId)
         {
             OccurredOnUtc = nowUtc,
         });

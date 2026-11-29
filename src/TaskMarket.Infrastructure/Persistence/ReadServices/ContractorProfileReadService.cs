@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using TaskMarket.Application.Common.Paging;
 using TaskMarket.Application.Identity.Queries;
+using TaskMarket.Domain.Finance;
 using TaskMarket.Domain.Identity;
 
 namespace TaskMarket.Infrastructure.Persistence.ReadServices;
@@ -25,7 +26,16 @@ internal sealed class ContractorProfileReadService(AppDbContext dbContext) : ICo
     public async Task<ContractorProfileDto?> GetByUserAccountIdAsync(Guid userAccountId, CancellationToken cancellationToken)
     {
         var row = await Rows(p => p.UserAccountId == userAccountId).FirstOrDefaultAsync(cancellationToken);
-        return row is null ? null : ToDto(row);
+        if (row is null)
+        {
+            return null;
+        }
+
+        // D-124: the open amount of his fines, still to be taken from his next payouts.
+        var openFines = await dbContext.ContractorFines.AsNoTracking()
+            .Where(f => f.ContractorProfileId == row.Id && f.Status == ContractorFineStatus.Open)
+            .SumAsync(f => f.Amount - f.PaidAmount, cancellationToken);
+        return ToDto(row) with { OpenFineAmount = openFines };
     }
 
     /// <summary>Filters (and optionally orders/pages) profiles first, then joins the account email and projects.</summary>
@@ -44,18 +54,21 @@ internal sealed class ContractorProfileReadService(AppDbContext dbContext) : ICo
                select new Row(
                    p.Id, p.UserAccountId, a.Email, p.DisplayName, p.PhoneNumber, p.Bio, p.Status,
                    p.SubmittedAtUtc, p.VerifiedAtUtc, p.RejectionReason, p.ActivatedAtUtc, p.IsSuspended,
-                   p.City, p.Skills.OrderBy(s => s.CategoryId).Select(s => s.CategoryId).ToList(), p.VerificationDocumentUrls, p.CreatedAtUtc, p.UpdatedAtUtc);
+                   p.City, p.Skills.OrderBy(s => s.CategoryId).Select(s => s.CategoryId).ToList(), p.VerificationDocumentUrls, p.CreatedAtUtc, p.UpdatedAtUtc,
+                   p.PenaltyCount, p.Penalties.OrderByDescending(x => x.Number).Select(x => (PenaltyLevel?)x.Level).FirstOrDefault());
     }
 
     private static ContractorProfileDto ToDto(Row r) => new(
         r.Id, r.UserAccountId, r.Email, r.DisplayName, r.PhoneNumber, r.Bio, r.Status.ToString(),
         r.SubmittedAtUtc, r.VerifiedAtUtc, r.RejectionReason, r.ActivatedAtUtc,
         r.Status == ContractorProfileStatus.Active && !r.IsSuspended,
-        r.City, r.CategoryIds.ToList(), r.VerificationDocumentUrls.ToList(), r.CreatedAtUtc, r.UpdatedAtUtc);
+        r.City, r.CategoryIds.ToList(), r.VerificationDocumentUrls.ToList(), r.CreatedAtUtc, r.UpdatedAtUtc, r.IsSuspended,
+        r.PenaltyCount, r.LastPenaltyLevel?.ToString());
 
     private sealed record Row(
         Guid Id, Guid UserAccountId, string Email, string DisplayName, string PhoneNumber, string? Bio,
         ContractorProfileStatus Status, DateTime SubmittedAtUtc, DateTime? VerifiedAtUtc, string? RejectionReason,
         DateTime? ActivatedAtUtc, bool IsSuspended, string City, IReadOnlyList<int> CategoryIds,
-        IReadOnlyList<string> VerificationDocumentUrls, DateTime CreatedAtUtc, DateTime UpdatedAtUtc);
+        IReadOnlyList<string> VerificationDocumentUrls, DateTime CreatedAtUtc, DateTime UpdatedAtUtc, int PenaltyCount,
+        PenaltyLevel? LastPenaltyLevel);
 }

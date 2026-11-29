@@ -113,6 +113,7 @@ public sealed class SubmitBidHandler(
 public abstract class BidActionHandler<TCommand>(
     IBidRepository bids,
     ITaskRepository tasks,
+    IContractorProfileRepository profiles,
     IUnitOfWork unitOfWork,
     IClock clock) : ICommandHandler<TCommand, ErrorOr<Success>>
     where TCommand : ICommand<ErrorOr<Success>>
@@ -123,6 +124,9 @@ public abstract class BidActionHandler<TCommand>(
 
     /// <summary>Null = either side may act.</summary>
     protected virtual NegotiationSide? RequiredSide => null;
+
+    /// <summary>Accepting creates a hire, so it is refused for a suspended contractor (D-125).</summary>
+    protected virtual bool AcceptsAgreement => false;
 
     protected abstract ErrorOr<Success> Act(TCommand command, Bid bid, NegotiationSide side, DateTime nowUtc);
 
@@ -152,6 +156,11 @@ public abstract class BidActionHandler<TCommand>(
             return open.Errors;
         }
 
+        if (AcceptsAgreement && await profiles.GetByIdAsync(bid.ContractorProfileId, cancellationToken) is { IsSuspended: true })
+        {
+            return DomainErrors.ContractorProfile.Suspended;
+        }
+
         var result = Act(command, bid, side.Value, clock.UtcNow);
         if (result.IsError)
         {
@@ -163,8 +172,8 @@ public abstract class BidActionHandler<TCommand>(
     }
 }
 
-public sealed class WithdrawBidHandler(IBidRepository bids, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : BidActionHandler<WithdrawBid>(bids, tasks, unitOfWork, clock)
+public sealed class WithdrawBidHandler(IBidRepository bids, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : BidActionHandler<WithdrawBid>(bids, tasks, profiles, unitOfWork, clock)
 {
     protected override NegotiationSide? RequiredSide => NegotiationSide.Contractor;
 
@@ -176,8 +185,8 @@ public sealed class WithdrawBidHandler(IBidRepository bids, ITaskRepository task
         bid.Withdraw(nowUtc);
 }
 
-public sealed class SubmitCounterBidHandler(IBidRepository bids, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : BidActionHandler<SubmitCounterBid>(bids, tasks, unitOfWork, clock)
+public sealed class SubmitCounterBidHandler(IBidRepository bids, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : BidActionHandler<SubmitCounterBid>(bids, tasks, profiles, unitOfWork, clock)
 {
     protected override Guid ActorOf(SubmitCounterBid command) => command.ActorAccountId;
 
@@ -187,9 +196,11 @@ public sealed class SubmitCounterBidHandler(IBidRepository bids, ITaskRepository
         bid.SubmitCounter(side, command.Price, command.ProposedDateUtc, command.Note, nowUtc);
 }
 
-public sealed class AcceptCounterBidHandler(IBidRepository bids, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : BidActionHandler<AcceptCounterBid>(bids, tasks, unitOfWork, clock)
+public sealed class AcceptCounterBidHandler(IBidRepository bids, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : BidActionHandler<AcceptCounterBid>(bids, tasks, profiles, unitOfWork, clock)
 {
+    protected override bool AcceptsAgreement => true;
+
     protected override Guid ActorOf(AcceptCounterBid command) => command.ActorAccountId;
 
     protected override Guid BidIdOf(AcceptCounterBid command) => command.BidId;
@@ -198,8 +209,8 @@ public sealed class AcceptCounterBidHandler(IBidRepository bids, ITaskRepository
         bid.AcceptCounter(side, nowUtc);
 }
 
-public sealed class RejectCounterBidHandler(IBidRepository bids, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : BidActionHandler<RejectCounterBid>(bids, tasks, unitOfWork, clock)
+public sealed class RejectCounterBidHandler(IBidRepository bids, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : BidActionHandler<RejectCounterBid>(bids, tasks, profiles, unitOfWork, clock)
 {
     protected override Guid ActorOf(RejectCounterBid command) => command.ActorAccountId;
 
@@ -209,8 +220,8 @@ public sealed class RejectCounterBidHandler(IBidRepository bids, ITaskRepository
         bid.RejectCounter(side, nowUtc);
 }
 
-public sealed class EndBidNegotiationHandler(IBidRepository bids, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : BidActionHandler<EndBidNegotiation>(bids, tasks, unitOfWork, clock)
+public sealed class EndBidNegotiationHandler(IBidRepository bids, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : BidActionHandler<EndBidNegotiation>(bids, tasks, profiles, unitOfWork, clock)
 {
     protected override Guid ActorOf(EndBidNegotiation command) => command.ActorAccountId;
 
@@ -220,9 +231,11 @@ public sealed class EndBidNegotiationHandler(IBidRepository bids, ITaskRepositor
         bid.EndNegotiation(side, nowUtc);
 }
 
-public sealed class AcceptBidHandler(IBidRepository bids, ITaskRepository tasks, IUnitOfWork unitOfWork, IClock clock)
-    : BidActionHandler<AcceptBid>(bids, tasks, unitOfWork, clock)
+public sealed class AcceptBidHandler(IBidRepository bids, ITaskRepository tasks, IContractorProfileRepository profiles, IUnitOfWork unitOfWork, IClock clock)
+    : BidActionHandler<AcceptBid>(bids, tasks, profiles, unitOfWork, clock)
 {
+    protected override bool AcceptsAgreement => true;
+
     protected override NegotiationSide? RequiredSide => NegotiationSide.Customer;
 
     protected override Guid ActorOf(AcceptBid command) => command.ActorAccountId;

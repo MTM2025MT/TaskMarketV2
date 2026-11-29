@@ -28,7 +28,8 @@ public sealed record PayoutStateDto(
     decimal PlatformFee,
     decimal NetAmount,
     int Attempt,
-    DateTime? PaidOutAtUtc);
+    DateTime? PaidOutAtUtc,
+    decimal FineDeducted = 0m);
 
 /// <summary>A review of the contract (2.26, 2.27); both parties see both reviews.</summary>
 public sealed record ReviewDto(Guid ReviewId, string Side, int Rating, string? Comment, DateTime CreatedAtUtc);
@@ -60,7 +61,11 @@ public sealed record JobContractDto(
     PayoutStateDto? Payout = null,
     IReadOnlyList<ReviewDto>? Reviews = null,
     DateTime? CancelledAtUtc = null,
-    DateTime? NoShowAtUtc = null)
+    DateTime? NoShowAtUtc = null,
+    DateTime? RejectedAtUtc = null,
+    DateTime? DisputeWindowEndsAtUtc = null,
+    Guid? DisputeTicketId = null,
+    string? DisputeOutcome = null)
 {
     public const string EscrowPending = "Pending";
 

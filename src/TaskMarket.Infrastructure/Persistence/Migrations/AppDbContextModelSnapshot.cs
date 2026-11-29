@@ -221,6 +221,73 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.ToTable("ChatMessages", (string)null);
                 });
 
+            modelBuilder.Entity("TaskMarket.Domain.Execution.DisputeTicket", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("ContractorAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("ContractorPercent")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("CustomerAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<Guid>("JobContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("RaisedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RaisedBy")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("ResolutionNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("ResolvedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ResolvedByAdminAccountId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<Guid>("TaskId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobContractId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "CreatedAtUtc");
+
+                    b.ToTable("DisputeTickets", (string)null);
+                });
+
             modelBuilder.Entity("TaskMarket.Domain.Execution.JobContract", b =>
                 {
                     b.Property<Guid>("Id")
@@ -238,6 +305,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("CancelledAtUtc")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("CancelledByAdminAccountId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid>("ContractorAccountId")
                         .HasColumnType("uniqueidentifier");
 
@@ -249,6 +319,22 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("CustomerAccountId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("DisputeContractorPercent")
+                        .HasColumnType("int");
+
+                    b.Property<string>("DisputeOutcome")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("DisputeResolvedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DisputeWindowEndsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("DisputedAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<DateTime?>("FundedAtUtc")
                         .HasColumnType("datetime2");
@@ -268,6 +354,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<decimal>("Price")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("RejectedAtUtc")
+                        .HasColumnType("datetime2");
 
                     b.Property<int>("RevisionCount")
                         .HasColumnType("int");
@@ -310,14 +399,14 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ContractorProfileId");
-
                     b.HasIndex("SourceId")
                         .IsUnique();
 
                     b.HasIndex("TaskId");
 
                     b.HasIndex("ContractorAccountId", "CreatedAtUtc");
+
+                    b.HasIndex("ContractorProfileId", "Status");
 
                     b.HasIndex("CustomerAccountId", "CreatedAtUtc");
 
@@ -372,6 +461,54 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("Reviews", (string)null);
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.ContractorFine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid>("ContractorProfileId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid>("JobContractId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("PaidAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("PaidAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("JobContractId")
+                        .IsUnique();
+
+                    b.HasIndex("ContractorProfileId", "Status", "CreatedAtUtc");
+
+                    b.ToTable("ContractorFines", (string)null);
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Finance.CustomerWallet", b =>
@@ -589,6 +726,10 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("EscrowPaymentId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<decimal>("FineDeducted")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<string>("GatewayReference")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
@@ -678,6 +819,9 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsSuspended")
                         .HasColumnType("bit");
 
+                    b.Property<int>("PenaltyCount")
+                        .HasColumnType("int");
+
                     b.Property<string>("PhoneNumber")
                         .IsRequired()
                         .HasMaxLength(30)
@@ -690,12 +834,20 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("nvarchar(20)");
 
                     b.Property<DateTime>("SubmittedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("SuspendedAtUtc")
                         .HasColumnType("datetime2");
 
                     b.Property<DateTime>("UpdatedAtUtc")
@@ -1321,6 +1473,55 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("TaskMarket.Domain.Execution.DisputeTicket", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Execution.JobContract", null)
+                        .WithMany()
+                        .HasForeignKey("JobContractId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.OwnsMany("TaskMarket.Domain.Execution.DisputeEvidence", "Evidence", b1 =>
+                        {
+                            b1.Property<Guid>("Id")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<DateTime>("AddedAtUtc")
+                                .HasColumnType("datetime2");
+
+                            b1.Property<Guid>("AuthorAccountId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<Guid>("DisputeTicketId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<string>("Side")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("nvarchar(20)");
+
+                            b1.Property<string>("Text")
+                                .IsRequired()
+                                .HasMaxLength(2000)
+                                .HasColumnType("nvarchar(2000)");
+
+                            b1.PrimitiveCollection<string>("Urls")
+                                .IsRequired()
+                                .HasColumnType("nvarchar(max)");
+
+                            b1.HasKey("Id");
+
+                            b1.HasIndex("DisputeTicketId");
+
+                            b1.ToTable("DisputeEvidence", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("DisputeTicketId");
+                        });
+
+                    b.Navigation("Evidence");
+                });
+
             modelBuilder.Entity("TaskMarket.Domain.Execution.JobContract", b =>
                 {
                     b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
@@ -1337,6 +1538,21 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("TaskMarket.Domain.Execution.Review", b =>
+                {
+                    b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
+                        .WithMany()
+                        .HasForeignKey("ContractorProfileId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("TaskMarket.Domain.Execution.JobContract", null)
+                        .WithMany()
+                        .HasForeignKey("JobContractId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("TaskMarket.Domain.Finance.ContractorFine", b =>
                 {
                     b.HasOne("TaskMarket.Domain.Identity.ContractorProfile", null)
                         .WithMany()
@@ -1443,6 +1659,50 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.OwnsMany("TaskMarket.Domain.Identity.ContractorPenalty", "Penalties", b1 =>
+                        {
+                            b1.Property<Guid>("Id")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<DateTime>("AtUtc")
+                                .HasColumnType("datetime2");
+
+                            b1.Property<Guid>("ContractorProfileId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<decimal>("FineAmount")
+                                .HasPrecision(18, 2)
+                                .HasColumnType("decimal(18,2)");
+
+                            b1.Property<Guid>("JobContractId")
+                                .HasColumnType("uniqueidentifier");
+
+                            b1.Property<string>("Level")
+                                .IsRequired()
+                                .HasMaxLength(20)
+                                .HasColumnType("nvarchar(20)");
+
+                            b1.Property<int>("Number")
+                                .HasColumnType("int");
+
+                            b1.Property<string>("Reason")
+                                .IsRequired()
+                                .HasMaxLength(30)
+                                .HasColumnType("nvarchar(30)");
+
+                            b1.HasKey("Id");
+
+                            b1.HasIndex("ContractorProfileId");
+
+                            b1.HasIndex("JobContractId")
+                                .IsUnique();
+
+                            b1.ToTable("ContractorPenalties", (string)null);
+
+                            b1.WithOwner()
+                                .HasForeignKey("ContractorProfileId");
+                        });
+
                     b.OwnsMany("TaskMarket.Domain.Identity.ContractorSkill", "Skills", b1 =>
                         {
                             b1.Property<Guid>("ContractorProfileId")
@@ -1466,6 +1726,8 @@ namespace TaskMarket.Infrastructure.Persistence.Migrations
                             b1.WithOwner()
                                 .HasForeignKey("ContractorProfileId");
                         });
+
+                    b.Navigation("Penalties");
 
                     b.Navigation("Skills");
                 });

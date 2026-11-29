@@ -45,6 +45,12 @@ public sealed class MarketplaceOptions
     public int PayoutMaxRetries { get; init; }
     public PenaltyLadderOptions PenaltyLadder { get; init; } = new();
 
+    /// <summary>
+    /// Not in spec section 10 (D-125, owner request, default 24 h): after a suspension the contractor keeps funded contracts whose
+    /// ScheduledDate is within this time; later ones are cancelled with a full refund.
+    /// </summary>
+    public TimeSpan SuspensionKeepWindow { get; init; }
+
     public bool IsValid() =>
         OfferResponseTimeout > TimeSpan.Zero
         && BiddingWindow > TimeSpan.Zero
@@ -63,6 +69,7 @@ public sealed class MarketplaceOptions
         && ContractorFineAmount >= 0
         && NoShowDiscountCreditAmount >= 0
         && PayoutMaxRetries >= 0
+        && SuspensionKeepWindow >= TimeSpan.Zero
         && PenaltyLadder.IsValid();
 }
 

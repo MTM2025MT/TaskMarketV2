@@ -51,6 +51,8 @@ internal sealed class JobContractConfiguration : IEntityTypeConfiguration<JobCon
         builder.Property(x => x.Id).ValueGeneratedNever();
         builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
         builder.Property(x => x.Source).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.DisputeOutcome).HasConversion<string>().HasMaxLength(20);
+        builder.HasIndex(x => new { x.ContractorProfileId, x.Status });
         builder.HasOne<TaskItem>().WithMany().HasForeignKey(x => x.TaskId);
         builder.HasOne<ContractorProfile>().WithMany().HasForeignKey(x => x.ContractorProfileId);
 
@@ -63,8 +65,8 @@ internal sealed class JobContractConfiguration : IEntityTypeConfiguration<JobCon
         builder.Ignore(x => x.DomainEvents);
         builder.Ignore(x => x.IsActive);
         builder.Ignore(x => x.IsFundedOrLater);
-        builder.Ignore(x => x.HasEndedWithoutApproval);
-        builder.Ignore(x => x.IsFullRefundDue);
+        builder.Ignore(x => x.IsReleaseDue);
+        builder.Ignore(x => x.IsDisputeRuling);
     }
 }
 
@@ -85,6 +87,37 @@ internal sealed class ReviewConfiguration : IEntityTypeConfiguration<Review>
 
         // The contractor's rating and review count (D-103).
         builder.HasIndex(x => new { x.ContractorProfileId, x.Side }).IncludeProperties(x => x.Rating);
+        builder.Ignore(x => x.DomainEvents);
+    }
+}
+
+internal sealed class DisputeTicketConfiguration : IEntityTypeConfiguration<DisputeTicket>
+{
+    public void Configure(EntityTypeBuilder<DisputeTicket> builder)
+    {
+        builder.ToTable("DisputeTickets");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
+        builder.Property(x => x.RaisedBy).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(30);
+        builder.Property(x => x.ResolutionNote).HasMaxLength(DisputeTicket.MaxNoteLength);
+        builder.HasOne<JobContract>().WithMany().HasForeignKey(x => x.JobContractId);
+
+        // Owner rule 4 (D-121), item L: one dispute per contract ever; a second one at the same moment fails here (409).
+        builder.HasIndex(x => x.JobContractId).IsUnique();
+        builder.HasIndex(x => new { x.Status, x.CreatedAtUtc });
+        builder.OwnsMany(x => x.Evidence, evidence =>
+        {
+            evidence.ToTable("DisputeEvidence");
+            evidence.WithOwner().HasForeignKey(e => e.DisputeTicketId);
+            evidence.HasKey(e => e.Id);
+            evidence.Property(e => e.Id).ValueGeneratedNever();
+            evidence.Property(e => e.Side).HasConversion<string>().HasMaxLength(20);
+            evidence.Property(e => e.Text).HasMaxLength(DisputeTicket.MaxTextLength).IsRequired();
+            evidence.PrimitiveCollection(e => e.Urls).HasField("_urls").UsePropertyAccessMode(PropertyAccessMode.Field).IsRequired();
+        });
+        builder.Navigation(x => x.Evidence).UsePropertyAccessMode(PropertyAccessMode.Field);
+        builder.AddRowVersion();
         builder.Ignore(x => x.DomainEvents);
     }
 }
