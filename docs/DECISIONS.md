@@ -1027,3 +1027,33 @@ Reason: PR #16 and #17 were based on `phase-4a` and `phase-4b`. GitHub retargets
 deleted; the base branches still existed, so #16 merged into `phase-4a` and #17 into `phase-4b`, and `main` got only 4a. PR #18
 (`phase-4-main`, made from `phase-4b`, which holds 4a, 4b and 4c) brings 4b and 4c to `main`. From now on: after a base PR is
 merged, delete its branch (CLAUDE.md rule) or retarget the next PR to `main` before merging it; the PR description says so.
+
+## CV-ready repository (2026-11-29)
+
+**D-129 · 2026-11-29 · `docker compose up` runs the API in the Development environment**
+Reason: owner request (API + SQL Server, migrations applied, Swagger open). Swagger, migrate-on-startup and seeding are
+Development-only by design, so the container sets `ASPNETCORE_ENVIRONMENT=Development`; the connection string points to the
+`sql` service. Secrets (`MSSQL_SA_PASSWORD`, `JWT_SIGNING_KEY`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, demo password) come from a
+`.env` file that is git-ignored (also `.env.*`); only `.env.example` with placeholders is committed, and compose refuses to start
+when a required value is missing. The API waits for a `sqlcmd` health check (password read inside the container, like D-027),
+listens on port 8080, runs as the non-root `app` user, and writes emails to a named volume. SQL Server is published on
+`127.0.0.1:14333` only, to avoid a clash with a local SQL Server. The Hangfire dashboard keeps its local-requests-only filter,
+so it is not reachable from the host through Docker.
+
+**D-130 · 2026-11-29 · Board images in `docs/images`; the legend is kept**
+Reason: owner request. `image1/2/3.png` were checked by eye and renamed to `event-storming-phase0-identity.png`,
+`event-storming-phase1-discovery.png`, `event-storming-phase2-execution.png`. The fourth image (`image.png`) is the board
+legend, not a phase; it is kept as `event-storming-legend.png` and linked from the README.
+
+**D-131 · 2026-11-29 · State diagrams are drawn from the code, not from the board**
+Reason: owner request. `docs/STATE-DIAGRAMS.md` follows the status enums and the methods that change them. Where the enum comments
+say "Terminal" for `EscrowPayment.VoidFailed` / `RefundFailed`, the diagram shows the Admin path back to `Voiding` / `Refunding`
+that D-112 added; `JobContract.WorkRejected` is shown as terminal in practice once its dispute window has passed.
+
+**D-132 · 2026-11-29 · Secret scan of the whole history before the repository goes public**
+Reason: owner request. gitleaks 8.30.1 (`gitleaks git --log-opts="--all"`) scanned every commit with changes on every ref: no
+leaks. The 13 merge commits and 10 empty local agent-checkpoint commits carry no diff of their own. A manual search of the history
+found only placeholders, user-secrets keys and test-fixture passwords (`Passw0rd!` in the integration tests; the Admin password
+is generated per run, D-028). `appsettings*.json` hold no secrets (empty connection string in `appsettings.json`, LocalDB with
+Windows authentication in `appsettings.Development.json`). A scan of the working folder also flags verification tokens in the
+local `.eml` files under `App_Data/`, which is git-ignored and was never committed. No history rewrite needed.

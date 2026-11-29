@@ -1,0 +1,53 @@
+# TaskMarket: API + SQL Server.
+#   cp .env.example .env    (then put your own values in .env; it is never committed)
+#   docker compose up --build
+# Swagger UI: http://localhost:8080/swagger
+#
+# The API runs in the Development environment so that Swagger is on and the database is migrated and seeded on
+# startup. Payments use the fake gateway; no real money moves.
+
+name: taskmarket
+
+services:
+  sql:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?Set MSSQL_SA_PASSWORD in .env (see .env.example)}
+    ports:
+      - "127.0.0.1:14333:1433" # optional: connect from the host with SSMS / Azure Data Studio
+    volumes:
+      - sql-data:/var/opt/mssql
+    healthcheck:
+      # The password is read from the container's own environment.
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" -b -o /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      sql:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Database__MigrateOnStartup: "true"
+      ConnectionStrings__DefaultConnection: "Server=sql,1433;Database=TaskMarket;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Encrypt=True"
+      Jwt__SigningKey: ${JWT_SIGNING_KEY:?Set JWT_SIGNING_KEY in .env (at least 32 characters)}
+      Seed__Admin__Email: ${ADMIN_EMAIL:?Set ADMIN_EMAIL in .env}
+      Seed__Admin__Password: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      Seed__DemoData__Enabled: ${DEMO_DATA_ENABLED:-false}
+      Seed__DemoData__Password: ${DEMO_DATA_PASSWORD:-}
+    ports:
+      - "8080:8080"
+    volumes:
+      - mail:/app/App_Data # verification emails as .eml files (no SMTP host configured)
+
+volumes:
+  sql-data:
+  mail:

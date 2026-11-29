@@ -3,8 +3,10 @@
 ##
 ## Get latest from `dotnet new gitignore`
 
-# dotenv files
+# dotenv files (secrets for docker compose; only .env.example is committed)
 .env
+.env.*
+!.env.example
 
 # User-specific files
 *.rsuser
