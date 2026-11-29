@@ -19,6 +19,7 @@ _Last updated: 2026-11-29_
 | Phase 4a – Admin payment tools (D-109…D-112) | **Done.** Assumptions approved 2026-11-29 ([PHASE-4-REVIEW.md](PHASE-4-REVIEW.md)) | PR #15, merge commit `2401c9e` (`f4e009a` review document, `3fe5232` build) |
 | Phase 4b – Cancellation after funding, no-show, credit, close and repost (rows 2.4–2.8, 2.10–2.12, P12–P15, P22; D-113…D-118, D-126, D-127) | **Done.** Assumptions approved 2026-11-29 | PR #16 (merged into `phase-4a`, `c66b204`), brought to `main` by PR #18 (`6e1789b`) |
 | Phase 4c – Reject, dispute, rulings, penalties, fines, suspension (rows 2.9, 2.18–2.23, P14, P17–P22; D-119…D-125) | **Done.** Assumptions approved 2026-11-29 | PR #17 (merged into `phase-4b`, `7f52fad`), brought to `main` by PR #18 (`f1b385a`) |
+| CV-ready repository: README, board images, Docker, state diagrams, history secret scan (D-129…D-132) | **Done**, waiting for owner review | PR on branch `cv-ready` |
 | Phase 5 – Later (real gateway, frontend, SignalR, check-in code) | Not started; first items under "Planned (Phase 5)" | |
 
 Tests: 352 domain + 253 integration, green locally (Phase 4b ended at 310 + 224, Phase 4a at 274 + 205, Phase 3b at 252 + 193, Phase 3a at 203 + 165, Phase 2 at 130 + 73).
@@ -188,6 +189,21 @@ Tests: 352 domain + 253 integration, green locally (Phase 4b ended at 310 + 224,
 - Done for Phase 4 (spec §13 "every arrow on the board has a passing test"): every row 2.4–2.12 and 2.18–2.23 and policies P12–P15,
   P17, P18, P21, P22 have domain row tests, policy tests and flow tests; the map is in [PHASE-4-REVIEW.md](PHASE-4-REVIEW.md).
 
+**CV-ready repository** (decisions D-129 … D-132; no code or migration changes)
+- `README.md`: what TaskMarket is, the main flow, "Design: event storming" (big-picture event flow, the three board images,
+  link to the interactive Miro board), tech stack and architecture, module and ERD diagrams, JobContract and EscrowPayment
+  state diagrams, interesting problems solved, how to run (Docker and LocalDB), tests, links to the docs, Phase 5 plan.
+- `docs/images/`: `event-storming-phase0-identity.png`, `event-storming-phase1-discovery.png`,
+  `event-storming-phase2-execution.png` and `event-storming-legend.png` (moved from `imagesOftheboard/`, D-130).
+- `docs/STATE-DIAGRAMS.md`: one mermaid state diagram per aggregate with a lifecycle (ContractorProfile with suspension, TaskItem,
+  DirectOffer, Bid, JobContract, EscrowPayment, Payout, DisputeTicket, ContractorFine), drawn from the code (D-131). Every diagram
+  in the README and this file was rendered with mermaid-cli 11.4.2 without errors.
+- `Dockerfile` (multi-stage, non-root), `docker-compose.yml` (API + SQL Server 2022 with a health check), `.dockerignore`,
+  `.env.example`; `.env` and `.env.*` are git-ignored (D-129). Checked once: `docker compose up --build` applied every migration,
+  Swagger answered on `http://localhost:8080/swagger` (71 paths), Admin and demo logins worked, a registration email reached the
+  mail volume.
+- Secret scan of the whole git history with gitleaks 8.30.1: no leaks (D-132).
+
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
   `dotnet format --verify-no-changes` → domain tests → integration tests against a SQL Server 2022 service
@@ -276,6 +292,17 @@ outside the Admin payment tools (D-112) can fund, release or pay out. List endpo
 
 Development only: `/swagger`, `/openapi/v1.json`, `/hangfire`.
 
+## Run with Docker
+
+```bash
+cp .env.example .env        # replace every placeholder value
+docker compose up --build   # API + SQL Server; migrations and Admin seed on startup
+```
+
+Swagger UI: `http://localhost:8080/swagger`. Emails: `docker compose exec api ls App_Data/mail`. SQL Server from the host:
+`127.0.0.1,14333` (user `sa`). `docker compose down -v` removes containers and data. The Hangfire dashboard is not reachable
+through Docker (local requests only, D-129).
+
 ## Run locally
 
 Prerequisites: .NET SDK 10.0.x, SQL Server LocalDB (`(localdb)\MSSQLLocalDB`).
@@ -362,9 +389,11 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. Owner merge of PR #18 (`phase-4-main` → `main`): it brings Phase 4b and 4c to `main` (PR #16 and #17 were merged into their
-   stacked base branches, see D-128). The branches `phase-4a`, `phase-4b` and `phase-4c` are deleted.
-2. Phase 5 when the owner starts it (see "Planned (Phase 5)").
+1. Owner review and merge of the `cv-ready` PR. PR #18 is merged; `phase-4a`, `phase-4b`, `phase-4c` and `phase-4-main` are
+   deleted locally and on `origin`.
+2. Before making the repository public: re-run gitleaks on the history (D-132), then turn on branch protection for `main`, which a
+   public repo gets on the Free plan (see open items). The CI badge in the README shows only once the repo is public.
+3. Phase 5 when the owner starts it (see "Planned (Phase 5)").
 
 ## Planned (Phase 5)
 
@@ -382,6 +411,10 @@ Owner request, 2026-11-29. Not built; to be planned in a review document like Ph
   and rulesets are not available. Needs GitHub Pro or a public repo. Steps are in the CI hand-over
   (require `Build and test` + `Secret scan (gitleaks)`, require PRs, block force pushes).
 - Swagger UI is not covered by automated tests (only mapped in Development); checked manually.
+- Docker: `docker-compose.yml` is not run in CI; it was checked once by hand (D-129). The Hangfire dashboard is not reachable
+  through Docker.
+- The XML comments on `EscrowPaymentStatus.VoidFailed` / `RefundFailed` still say "Terminal", although an Admin can move them on
+  since D-112 (D-131). Comment-only fix, left for a code PR.
 - Test projects are on xunit v2 with `xunit.runner.visualstudio` 4.x (which targets xunit v3). Works today
   (all tests discovered); consider migrating to xunit v3.
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
