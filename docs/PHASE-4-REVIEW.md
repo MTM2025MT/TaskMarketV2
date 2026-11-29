@@ -3,7 +3,7 @@
 Scope: rows 2.4–2.12, 2.18–2.23, policies P12–P15, P17, P18, P21, P22, Admin tools for payments and disputes (spec §13).
 Three PRs, built in order, each branch based on the previous one: 4a → 4b → 4c.
 
-_Status: approved by the owner on 2026-11-29, including the two assumptions in D-122 and D-123. Built so far: 4a (PR on branch `phase-4a`); test names are written next to each item as it is built. Planning answers from the owner (2026-11-28) are included: suspension keeps
+_Status: approved by the owner on 2026-11-29, including the two assumptions in D-122 and D-123. Built and merged: 4a (PR #15), 4b (PR #16), 4c (PR #17), brought to `main` together by PR #18 (D-128); every assumption approved on 2026-11-29. The tests are named next to each item. Planning answers from the owner (2026-11-28) are included: suspension keeps
 login (D-125), RepostTask goes to Draft (D-116), discount credit is issued and shown only (D-115), StartWork reminder
 (D-114)._
 
@@ -143,38 +143,108 @@ stateDiagram-v2
 
 **4b**
 - D. Cancel vs StartWork at the same moment: rowversion on JobContract, one wins; cancel after StartWork → 409.
+  Tests: `D_Cancel_and_StartWork_at_the_same_moment_only_one_wins` (3 runs), `D_Cancel_after_StartWork_is_refused`,
+  `Given_work_started_When_CancelTask_or_WithdrawFromTask_Then_WorkAlreadyStarted`,
+  `Given_cancelled_When_StartWork_Then_NotFunded_and_nothing_changes`.
 - E. The fee is decided by the cancel time carried in the event, not by when the refund runs. Exactly ScheduledDate −
   CancellationFreeBefore is free. fee + refund = escrow amount; fee 0 → plain full refund.
+  Built: the cancel time is stored on the contract (`CancelledAtUtc`) and read by the refund.
+  Tests: `E_The_fee_is_decided_by_the_cancel_time_even_when_the_refund_runs_late`,
+  `Given_cancel_time_When_fee_is_computed_Then_free_before_the_limit_and_rounded_to_cents` (8 cases, incl. exactly 24 h),
+  `Given_late_cancel_When_refund_minus_fee_succeeds_Then_both_events_and_parts_add_up`,
+  `Given_early_cancel_When_refund_minus_fee_succeeds_Then_plain_EscrowRefunded`,
+  `Given_fee_of_the_whole_amount_When_refund_minus_fee_begins_Then_partially_refunded_at_once`.
 - F. No-show timer: `NoShowAtUtc` = max(ScheduledDate, funded time) + NoShowGracePeriod, stored on the contract. Before
   it, or after StartWork / cancel → nothing. P12 starts on ContractMarkedFunded, so the timer never meets an unfunded copy.
   The StartWork reminder at ScheduledDate is sent only while still Funded, once (a late or repeated timer sends nothing).
+  Tests: `F_No_show_timer_waits_for_the_grace_period_and_does_nothing_after_StartWork`,
+  `F_A_contract_funded_after_its_date_still_gets_the_full_grace_period_and_one_reminder`,
+  `Given_state_moved_on_When_MarkContractorNoShow_Then_nothing_happens`,
+  `Given_funded_after_the_scheduled_date_Then_NoShowAtUtc_counts_from_the_funding`,
+  `Given_funded_at_the_scheduled_date_When_reminded_Then_StartWorkReminderDue_once`,
+  `Given_too_early_or_work_started_When_reminded_Then_no_reminder`, `P12_*` (2 tests).
 - G. Duplicates (outbox): refund, credit, close task and penalty each happen once (state checks + unique per contract).
+  Tests: `G_Refund_credit_and_close_happen_once_when_the_commands_run_twice`,
+  `G_A_refund_is_never_started_for_a_contract_whose_cause_does_not_hold`,
+  `Given_refund_in_progress_or_done_When_begun_again_Then_resume_or_nothing`,
+  `Given_credit_for_the_contract_When_issued_again_Then_nothing_happens`,
+  `Given_closed_task_or_another_contract_When_CloseTask_Then_nothing_happens` (the penalty follows in 4c, item O).
 - H. A failed refund goes to the 4a list; the fee's payout starts only after the partial refund succeeded.
+  Tests: `H_A_declined_partial_refund_waits_for_an_Admin_and_the_fee_is_paid_only_after_it`,
+  `Given_partial_refund_declined_When_Admin_records_succeeded_Then_PartiallyRefunded_with_the_same_parts`.
+- Also: `Contractor_withdrawal_refunds_in_full_and_closes_the_task`, `Cancel_and_withdraw_are_only_for_the_right_party_and_state`,
+  reconciliation `R_Reconciliation_reports_an_ended_contract_whose_refund_did_not_start_and_parts_that_do_not_add_up`, policies
+  `Phase4bPolicyTests` (P12–P15, P20, P22), domain classes `JobContractCancellationTests`, `EscrowRefundTests`,
+  `CustomerWalletTests`, `TaskCloseTests`.
 
 **4c**
 - I. Reject vs auto-approve at the same moment: rowversion; auto-approve after reject → nothing; reject after → 409.
+  Tests: `I_Reject_and_auto_approve_at_the_same_moment_only_one_wins` (3 runs),
+  `I_The_auto_approve_timer_after_a_rejection_does_nothing_and_reject_after_approval_is_refused`,
+  `Given_rejected_When_the_old_auto_approve_timer_fires_Then_nothing_happens`,
+  `Given_approved_or_not_completed_When_RejectWork_Then_WorkNotCompleted`.
 - J. Dispute vs the P17 refund at the window end: both run under the contract payment lock; dispute at/after the end →
   409; the refund never starts for a Disputed contract.
+  Tests: `J_A_dispute_inside_the_window_stops_the_refund_at_the_window_end`,
+  `J_A_dispute_and_the_refund_at_the_same_moment_never_both_happen` (3 runs),
+  `A_rejection_without_a_dispute_refunds_in_full_without_penalty_and_closes_the_task` (D-119, incl. the dispute after the end),
+  `Given_rejected_and_the_window_over_When_dispute_Then_DisputeWindowClosed`,
+  `Given_rejected_When_the_window_ends_Then_the_rejection_stands_and_a_full_refund_is_due`.
 - K. Dispute vs approve / auto-approve: RaiseDispute sets the contract Disputed in the same transaction; rowversion.
+  Tests: `K_After_a_dispute_neither_approval_nor_the_timer_releases_the_money`,
+  `K_Approve_and_dispute_at_the_same_moment_only_one_wins` (3 runs),
+  `Given_disputed_When_approved_auto_approved_or_revision_Then_refused_or_nothing`.
 - L. Second dispute, or a dispute after the ruling → 409 (unique index on contract); two Admin rulings → one wins.
+  Tests: `L_One_dispute_per_contract_and_one_ruling` (two disputes and two rulings at the same moment),
+  `Given_resolved_dispute_When_resolved_again_or_evidence_added_Then_NotOpen`,
+  `Given_disputed_or_resolved_When_MarkContractDisputed_again_Then_nothing_happens`.
 - M. Ruling before FreezeEscrow ran (outbox lag): the ruling's money commands accept Funded or Frozen; a late FreezeEscrow
   for a resolved dispute does nothing.
+  Tests: `M_A_ruling_before_the_escrow_was_frozen_still_moves_the_money_and_the_late_freeze_does_nothing`,
+  `Given_frozen_or_still_funded_When_a_ruling_moves_the_money_Then_allowed`,
+  `Given_frozen_When_released_or_refunded_without_a_ruling_Then_refused` (§9).
 - N. Split money: contractor part = round(amount × % / 100, 2, half away from zero), customer part = amount − contractor
   part, so they add up exactly; platform fee only on the contractor part (D-100); a part of 0.00 skips its call.
+  Tests: `N_A_split_of_33_33_at_50_percent_adds_up_and_the_fee_is_only_on_the_contractor_part`,
+  `Given_split_percent_When_split_succeeds_Then_parts_are_rounded_and_add_up` (5 cases),
+  `Given_split_whose_customer_part_is_zero_When_begun_Then_split_at_once`,
+  `Given_split_whose_contractor_part_is_zero_Then_no_payout_amount`,
+  `P20_EscrowSplit_pays_the_contractor_part_and_nothing_for_a_zero_part`,
+  `N_A_ruling_for_the_customer_refunds_in_full_penalizes_and_closes_the_task_which_can_be_reposted`.
 - O. Same contract penalized twice → one penalty (unique index + check). Two contracts penalized at the same moment →
   rowversion on ContractorProfile, the count stays right.
+  Tests: `O_The_same_contract_never_creates_two_penalties_and_two_contracts_at_once_both_count`,
+  `O_A_contract_without_the_contractors_fault_gives_no_penalty`,
+  `Given_penalty_for_a_contract_When_penalized_again_for_it_Then_nothing_happens`,
+  `Given_penalties_When_they_add_up_Then_warning_then_fines_then_suspension`,
+  `Given_suspension_When_lifted_Then_available_again_and_the_next_penalty_suspends_again` (D-123).
 - P. Fines: two payouts for one contractor at the same moment take the fine once (per-contractor lock). Fee first, then
   fine; the payout never goes below 0; net 0 → paid with no gateway call.
+  Tests: `P_Two_payouts_at_the_same_moment_take_an_open_fine_once`,
+  `P_A_fine_larger_than_the_payout_leaves_it_at_zero_with_no_gateway_call_and_shows_the_rest_open`,
+  `Given_payout_When_fines_are_deducted_Then_fee_plus_fines_plus_net_equal_gross_and_never_below_zero`,
+  `Given_fines_take_everything_When_completed_without_transfer_Then_paid_out_with_no_gateway_reference`,
+  `Given_open_fine_When_collected_from_payouts_Then_never_more_than_open_and_paid_at_the_end`.
 - Q. Suspension sweep vs StartWork at the same moment: rowversion, a started contract is kept. Keep-window boundary.
   A payment that lands after suspension is cancelled by the same rule.
+  Tests: `Q_A_StartWork_at_the_same_moment_as_the_sweep_is_kept_or_refunded_never_both` (3 runs),
+  `Q_Suspension_cancels_far_funded_jobs_keeps_started_and_near_ones_and_blocks_only_new_work` (keep window, login kept,
+  no payment / offer / accept, Admin cancel and lift), `Q_A_payment_that_lands_after_the_suspension_is_cancelled_by_the_same_rule`,
+  `Given_contract_after_funding_When_cancelled_for_suspension_Then_full_refund_due_and_not_active`.
 - R. Reconciliation (D-087) knows the new states: Frozen ↔ open dispute, ended contract ↔ escrow still Funded, Split /
   PartiallyRefunded ↔ payout of the contractor part, refund + contractor part = amount.
+  Tests: `R_Reconciliation_reports_a_frozen_escrow_without_a_dispute_and_a_ruling_whose_money_did_not_move`,
+  `R_Reconciliation_reports_an_ended_contract_whose_refund_did_not_start_and_parts_that_do_not_add_up` (4b).
+- Also: `Dispute_endpoints_check_the_party_the_state_and_the_input`, policies `Phase4cPolicyTests` (P14 penalty, P17–P22,
+  fine and suspension policies), domain classes `JobContractDisputeTests`, `EscrowDisputeTests`, `ContractorPenaltyTests`.
 
 End-to-end, one per part:
 - 4a – refund fails → listed → Admin checks → "did not happen" → refunded with a new key → audit shows who and when.
   Test: `Done_4a_a_failed_refund_is_listed_checked_and_refunded_with_a_new_key_after_did_not_happen`.
 - 4b – late customer cancel → fee paid to the contractor, rest refunded; no-show → full refund, credit, task Closed, repost.
+  Test: `Done_4b_late_cancel_pays_the_fee_to_the_contractor_and_a_no_show_refunds_credits_closes_and_reposts`.
 - 4c – reject → contractor disputes → Admin splits 70 % → customer part refunded, contractor paid minus fee and open fine.
+  Test: `Done_4c_reject_dispute_split_refunds_the_customer_part_and_pays_the_contractor_minus_fee_and_fine`.
 
 ## 4. Decisions (details go in DECISIONS.md)
 

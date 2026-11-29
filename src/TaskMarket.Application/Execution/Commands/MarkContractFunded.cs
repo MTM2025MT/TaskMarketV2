@@ -1,7 +1,9 @@
 using ErrorOr;
 using Mediator;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using TaskMarket.Application.Common.Abstractions;
+using TaskMarket.Application.Common.Options;
 using TaskMarket.Application.Execution.Abstractions;
 using TaskMarket.Application.Finance.Abstractions;
 using TaskMarket.Domain.Common;
@@ -23,6 +25,7 @@ public sealed class MarkContractFundedHandler(
     INotificationService notifications,
     IUnitOfWork unitOfWork,
     IClock clock,
+    IOptions<MarketplaceOptions> options,
     ILogger<MarkContractFundedHandler> logger) : ICommandHandler<MarkContractFunded, ErrorOr<Success>>
 {
     public async ValueTask<ErrorOr<Success>> Handle(MarkContractFunded command, CancellationToken cancellationToken)
@@ -37,7 +40,8 @@ public sealed class MarkContractFundedHandler(
         ErrorOr<Success> result = payment is null
             ? DomainErrors.EscrowPayment.NotFound
             : contract.MarkFunded(
-                payment.Id, payment.JobContractId, payment.Status == EscrowPaymentStatus.Funded, payment.Amount, clock.UtcNow);
+                payment.Id, payment.JobContractId, payment.Status == EscrowPaymentStatus.Funded, payment.Amount, options.Value.NoShowGracePeriod,
+                clock.UtcNow);
 
         if (result.IsError)
         {

@@ -20,12 +20,15 @@ internal sealed class EscrowPaymentConfiguration : IEntityTypeConfiguration<Escr
         builder.Property(x => x.GatewayCaptureReference).HasMaxLength(GatewayValueLength);
         builder.Property(x => x.GatewayVoidReference).HasMaxLength(GatewayValueLength);
         builder.Property(x => x.GatewayRefundReference).HasMaxLength(GatewayValueLength);
+        builder.Property(x => x.RefundKind).HasConversion<string>().HasMaxLength(30);
         builder.Property(x => x.LastFailureCode).HasMaxLength(GatewayValueLength);
         builder.HasOne<JobContract>().WithMany().HasForeignKey(x => x.JobContractId);
         builder.HasOne<UserAccount>().WithMany().HasForeignKey(x => x.CustomerAccountId);
 
         // One escrow payment per contract (D-070).
         builder.HasIndex(x => x.JobContractId).IsUnique();
+        builder.Ignore(x => x.RefundAmountDue);
+        builder.Ignore(x => x.ContractorPayoutAmount);
         builder.AddRowVersion();
         builder.Ignore(x => x.DomainEvents);
     }
@@ -73,5 +76,51 @@ internal sealed class PaymentAuditEntryConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.Note).HasMaxLength(PaymentAuditEntry.NoteLength);
         builder.HasIndex(x => new { x.EscrowPaymentId, x.AtUtc });
         builder.HasIndex(x => new { x.PayoutId, x.AtUtc });
+    }
+}
+
+internal sealed class CustomerWalletConfiguration : IEntityTypeConfiguration<CustomerWallet>
+{
+    public void Configure(EntityTypeBuilder<CustomerWallet> builder)
+    {
+        builder.ToTable("CustomerWallets");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
+        builder.HasOne<UserAccount>().WithMany().HasForeignKey(x => x.CustomerAccountId);
+        builder.HasIndex(x => x.CustomerAccountId).IsUnique(); // one wallet per customer
+        builder.OwnsMany(x => x.Credits, credits =>
+        {
+            credits.ToTable("DiscountCredits");
+            credits.WithOwner().HasForeignKey(c => c.CustomerWalletId);
+            credits.HasKey(c => c.Id);
+            credits.Property(c => c.Id).ValueGeneratedNever();
+            credits.HasOne<JobContract>().WithMany().HasForeignKey(c => c.JobContractId);
+
+            // D-115, item G: one credit per contract, also for two runs at the same moment.
+            credits.HasIndex(c => c.JobContractId).IsUnique();
+        });
+        builder.Navigation(x => x.Credits).UsePropertyAccessMode(PropertyAccessMode.Field);
+        builder.AddRowVersion();
+        builder.Ignore(x => x.DomainEvents);
+    }
+}
+
+internal sealed class ContractorFineConfiguration : IEntityTypeConfiguration<ContractorFine>
+{
+    public void Configure(EntityTypeBuilder<ContractorFine> builder)
+    {
+        builder.ToTable("ContractorFines");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
+        builder.HasOne<ContractorProfile>().WithMany().HasForeignKey(x => x.ContractorProfileId);
+        builder.HasOne<JobContract>().WithMany().HasForeignKey(x => x.JobContractId);
+
+        // Owner rule 6: one fine per contract, also when ContractorFined is delivered twice.
+        builder.HasIndex(x => x.JobContractId).IsUnique();
+        builder.HasIndex(x => new { x.ContractorProfileId, x.Status, x.CreatedAtUtc });
+        builder.AddRowVersion();
+        builder.Ignore(x => x.OpenAmount);
+        builder.Ignore(x => x.DomainEvents);
     }
 }

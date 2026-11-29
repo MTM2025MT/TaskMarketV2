@@ -7,11 +7,14 @@ namespace TaskMarket.Application.Finance.Policies;
 
 /// <summary>
 /// P19: when work is approved or auto-approved, release escrow. WorkApproved, WorkAutoApproved -> ReleaseEscrowFunds.
-/// DisputeResolvedForContractor comes in Phase 4.
+/// DisputeResolvedForContractor -> ReleaseEscrowFunds too (the ruling may release a Frozen escrow, D-122).
 /// </summary>
 public sealed class ReleaseEscrowFundsPolicy(ISender sender)
-    : IDomainEventHandler<WorkApproved>, IDomainEventHandler<WorkAutoApproved>
+    : IDomainEventHandler<WorkApproved>, IDomainEventHandler<WorkAutoApproved>, IDomainEventHandler<DisputeResolvedForContractor>
 {
+    public Task Handle(DisputeResolvedForContractor domainEvent, CancellationToken cancellationToken) =>
+        ReleaseAsync(domainEvent.JobContractId, cancellationToken);
+
     public Task Handle(WorkApproved domainEvent, CancellationToken cancellationToken) =>
         ReleaseAsync(domainEvent.JobContractId, cancellationToken);
 

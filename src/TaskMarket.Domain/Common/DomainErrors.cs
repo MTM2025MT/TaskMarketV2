@@ -81,6 +81,13 @@ public static class DomainErrors
 
         public static readonly Error NotAvailable =
             Error.Conflict("ContractorProfile.NotAvailable", "Only active, non-suspended contractors can be matched, receive direct offers, or bid.");
+
+        public static readonly Error NotSuspended =
+            Error.Conflict("ContractorProfile.NotSuspended", "The contractor is not suspended.");
+
+        public static readonly Error Suspended =
+            Error.Conflict("ContractorProfile.Suspended",
+                "The contractor is suspended and cannot take new work. Open contracts he may finish are not affected.");
     }
 
     public static class ServiceCategory
@@ -138,6 +145,9 @@ public static class DomainErrors
 
         public static readonly Error NotDraft =
             Error.Conflict("Task.NotDraft", "Only a draft task can be changed, published or offered.");
+
+        public static readonly Error NotClosed =
+            Error.Conflict("Task.NotClosed", "Only a closed task can be reposted.");
 
         public static readonly Error NotOpenForBidding =
             Error.Conflict("Task.NotOpenForBidding", "The task is not open for bidding in this bidding round.");
@@ -278,6 +288,56 @@ public static class DomainErrors
 
         public static readonly Error WorkNotApproved =
             Error.Conflict("JobContract.WorkNotApproved", "The work of this contract is not approved.");
+
+        public static readonly Error CannotCancel =
+            Error.Conflict("JobContract.CannotCancel",
+                "A contract can only be cancelled after it is paid and before the work starts.");
+
+        public static readonly Error CannotDispute =
+            Error.Conflict("JobContract.CannotDispute",
+                "A dispute can only be raised when the work is completed, or rejected and the dispute window is open.");
+
+        public static readonly Error DisputeWindowClosed =
+            Error.Conflict("JobContract.DisputeWindowClosed", "The time to raise a dispute about the rejection has ended.");
+
+        public static readonly Error NotDisputed =
+            Error.Conflict("JobContract.NotDisputed", "This contract is not in an open dispute.");
+
+        public static readonly Error ContractorNotSuspended =
+            Error.Conflict("JobContract.ContractorNotSuspended", "Only contracts of a suspended contractor can be cancelled by an Admin.");
+    }
+
+    public static class Dispute
+    {
+        public static readonly Error NotFound =
+            Error.NotFound("Dispute.NotFound", "The dispute was not found.");
+
+        public static readonly Error AlreadyExists =
+            Error.Conflict("Dispute.AlreadyExists", "This contract already has a dispute. There is only one dispute per contract.");
+
+        public static readonly Error NotParticipant =
+            Error.Forbidden("Dispute.NotParticipant", "Only the customer or the contractor of this contract can do this.");
+
+        public static readonly Error NotOpen =
+            Error.Conflict("Dispute.NotOpen", "The dispute is already resolved.");
+
+        public static readonly Error TextRequired =
+            Error.Validation("Dispute.TextRequired", "Describe the problem.");
+
+        public static readonly Error TextTooLong =
+            Error.Validation("Dispute.TextTooLong", $"The text can have at most {TaskMarket.Domain.Execution.DisputeTicket.MaxTextLength} characters.");
+
+        public static readonly Error TooManyUrls =
+            Error.Validation("Dispute.TooManyUrls", $"At most {TaskMarket.Domain.Execution.DisputeTicket.MaxUrls} evidence URLs.");
+
+        public static readonly Error InvalidUrl =
+            Error.Validation("Dispute.InvalidUrl", "Evidence URLs must be absolute http or https URLs.");
+
+        public static readonly Error InvalidContractorPercent =
+            Error.Validation("Dispute.InvalidContractorPercent", "A split needs a contractor percent from 1 to 99; other rulings none.");
+
+        public static readonly Error NoteRequired =
+            Error.Validation("Dispute.NoteRequired", "Explain the ruling.");
     }
 
     public static class Review
@@ -312,6 +372,21 @@ public static class DomainErrors
 
         public static readonly Error NotWaitingForAdmin =
             Error.Conflict("Payout.NotWaitingForAdmin", "This payout does not need an Admin.");
+
+        public static readonly Error FineTooLarge =
+            Error.Validation("Payout.FineTooLarge", "Fines can take a payout down to 0, not below.");
+    }
+
+    public static class ContractorFine
+    {
+        public static readonly Error AmountMustBePositive =
+            Error.Validation("ContractorFine.AmountMustBePositive", "A fine must be greater than 0.");
+    }
+
+    public static class CustomerWallet
+    {
+        public static readonly Error AmountMustBePositive =
+            Error.Validation("CustomerWallet.AmountMustBePositive", "A discount credit must be greater than 0.");
     }
 
     public static class EscrowPayment
@@ -360,6 +435,9 @@ public static class DomainErrors
 
         public static readonly Error AmountMismatch =
             Error.Conflict("EscrowPayment.AmountMismatch", "The amount held in escrow does not equal the contract price.");
+
+        public static readonly Error Frozen =
+            Error.Conflict("EscrowPayment.Frozen", "The escrow is frozen by a dispute; only the Admin's ruling can move the money.");
 
         public static readonly Error NotWaitingForAdmin =
             Error.Conflict("EscrowPayment.NotWaitingForAdmin", "This escrow payment does not need an Admin.");

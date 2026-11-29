@@ -38,6 +38,7 @@ public static class DependencyInjection
             .ValidateOnStart();
 
         services.AddScoped<VerificationTokenIssuer>();
+        services.AddScoped<TaskMarket.Application.Finance.Commands.EscrowRefundStep>();
 
         AddDomainEventHandlers(services);
         return services;

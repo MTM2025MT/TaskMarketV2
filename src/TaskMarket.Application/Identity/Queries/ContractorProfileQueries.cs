@@ -23,7 +23,11 @@ public sealed record ContractorProfileDto(
     IReadOnlyList<int> CategoryIds,
     IReadOnlyList<string> VerificationDocumentUrls,
     DateTime CreatedAtUtc,
-    DateTime UpdatedAtUtc);
+    DateTime UpdatedAtUtc,
+    bool IsSuspended = false,
+    int PenaltyCount = 0,
+    string? LastPenaltyLevel = null,
+    decimal OpenFineAmount = 0m);
 
 /// <summary>Read side for contractor profiles, implemented in Infrastructure (no tracking, DTO projection).</summary>
 public interface IContractorProfileReadService

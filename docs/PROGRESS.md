@@ -16,12 +16,12 @@ _Last updated: 2026-11-29_
 | Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
 | Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | PR #10, merge commit `08dc87f` (`0e79443`, `0bfa4a6`, `e349b15`, `7e8ebbf`) |
 | Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Done.** Assumptions D-099…D-108 approved 2026-11-28 ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | PR #13, merge commit `f6ee2c7` (`a34c436` review document, `b936e57` build, `12bce7f`) |
-| Phase 4a – Admin payment tools (D-109…D-112) | **Built**, PR open ([PHASE-4-REVIEW.md](PHASE-4-REVIEW.md)) | branch `phase-4a` (`f4e009a` review document) |
-| Phase 4b – Cancellation after funding, no-show | Not started (branch `phase-4b` will be based on `phase-4a`) | |
-| Phase 4c – Reject, dispute, rulings, penalties | Not started | |
-| Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
+| Phase 4a – Admin payment tools (D-109…D-112) | **Done.** Assumptions approved 2026-11-29 ([PHASE-4-REVIEW.md](PHASE-4-REVIEW.md)) | PR #15, merge commit `2401c9e` (`f4e009a` review document, `3fe5232` build) |
+| Phase 4b – Cancellation after funding, no-show, credit, close and repost (rows 2.4–2.8, 2.10–2.12, P12–P15, P22; D-113…D-118, D-126, D-127) | **Done.** Assumptions approved 2026-11-29 | PR #16 (merged into `phase-4a`, `c66b204`), brought to `main` by PR #18 (`6e1789b`) |
+| Phase 4c – Reject, dispute, rulings, penalties, fines, suspension (rows 2.9, 2.18–2.23, P14, P17–P22; D-119…D-125) | **Done.** Assumptions approved 2026-11-29 | PR #17 (merged into `phase-4b`, `7f52fad`), brought to `main` by PR #18 (`f1b385a`) |
+| Phase 5 – Later (real gateway, frontend, SignalR, check-in code) | Not started; first items under "Planned (Phase 5)" | |
 
-Tests: 274 domain + 205 integration, green locally (Phase 3b ended at 252 + 193, Phase 3a at 203 + 165, Phase 2 at 130 + 73).
+Tests: 352 domain + 253 integration, green locally (Phase 4b ended at 310 + 224, Phase 4a at 274 + 205, Phase 3b at 252 + 193, Phase 3a at 203 + 165, Phase 2 at 130 + 73).
 
 ## What was built
 
@@ -149,6 +149,45 @@ Tests: 274 domain + 205 integration, green locally (Phase 3b ended at 252 + 193,
 - API: `AdminPaymentsController` (Admin role only).
 - Done for 4a: the end-to-end test `Done_4a_a_failed_refund_is_listed_checked_and_refunded_with_a_new_key_after_did_not_happen`.
 
+**Phase 4b** (decisions D-113 … D-118, D-126, D-127 (4b part), migration `Phase4bCancellationNoShow`)
+- Domain: `JobContract` gets `CancelledByCustomer`, `CancelledByContractor`, `ContractorNoShow`, `CancelledAtUtc`, `NoShowAtUtc`,
+  `StartWorkReminderSentAtUtc` and rows 2.4–2.6 plus the StartWork reminder; `EscrowPayment` gets refund kinds, `RefundAmount`,
+  `ContractorShareAmount` and `PartiallyRefunded` (row 2.7); new aggregate `CustomerWallet` with `DiscountCredit` (row 2.10);
+  `TaskItem` gets `Closed`, CloseTask (2.11) and RepostTask to Draft (2.12).
+- Application: user commands CancelTask, WithdrawFromTask, RepostTask; System commands MarkContractorNoShow,
+  RemindContractorToStartWork, RefundEscrowMinusCancellationFee, RefundEscrowInFull for ended contracts, IssueDiscountCredit,
+  CloseTask; policies P12 `MarkContractorNoShowPolicy` (timer, on ContractMarkedFunded), P13
+  `RefundEscrowMinusCancellationFeePolicy`, P14 `RefundAndPenalizeContractorPolicy` (refund half), P15
+  `IssueDiscountCreditPolicy`, P22 `CloseTaskPolicy`; P20 also on `EscrowPartiallyRefunded`; read model `GetMyWallet`; emails
+  (D-126); reconciliation for the new states (D-127).
+- Infrastructure: `CustomerWallets` and `DiscountCredits` tables (unique per customer / per contract), new columns, ended
+  contracts no longer count as active in the task queries.
+- API: cancel, withdraw, repost, wallet (routes below).
+- Done for 4b: the end-to-end test
+  `Done_4b_late_cancel_pays_the_fee_to_the_contractor_and_a_no_show_refunds_credits_closes_and_reposts`.
+
+**Phase 4c** (decisions D-119 … D-125, D-126 and D-127 (4c part), migration `Phase4cDisputesPenalties`)
+- Domain: `JobContract` gets `WorkRejected`, `Disputed`, `DisputeResolved` (with `DisputeOutcome`), `CancelledForSuspension` and
+  rows 2.18 and 2.21; new aggregate `DisputeTicket` with `DisputeEvidence` (rows 2.19, 2.22); `EscrowPayment` gets `Frozen` and
+  `Split` (rows 2.20, 2.23) and moves frozen money only from a ruling; `ContractorProfile` gets `PenaltyCount`,
+  `ContractorPenalty` rows, `SuspendedAtUtc`, Penalize (row 2.9) and LiftSuspension; new aggregate `ContractorFine`; `Payout`
+  gets `FineDeducted`.
+- Application: user commands RejectWork, RaiseDispute, AddDisputeEvidence; Admin commands ResolveDispute, AdminCancelContract,
+  LiftContractorSuspension; System commands MarkContractDisputed, FreezeEscrow, SplitEscrowFunds, PenalizeContractor,
+  OpenContractorFine, CancelContractsForSuspension; policies P14 (penalty half and DisputeResolvedForCustomer), P17
+  `RefundAfterRejectionPolicy` (timer), P18 `FreezeEscrowPolicy`, P19 and MarkTaskCompleted on DisputeResolvedForContractor, P20
+  on EscrowSplit, P21 `SplitEscrowFundsPolicy`, P22 on the ruling for the customer, the split and (timer) the rejection,
+  `OpenContractorFinePolicy`, `SuspendedContractorPolicy`; payouts take open fines under a per-contractor lock; suspension guards
+  on accepting offers and bids and on paying; `account_valid` ignores suspension (D-125); dispute read models; emails (D-126);
+  reconciliation for the new states (D-127).
+- Infrastructure: `DisputeTickets`, `DisputeEvidence`, `ContractorPenalties`, `ContractorFines` tables (unique per contract),
+  rowversion on `ContractorProfiles`, `DisputeReadService`, contract and profile read models extended.
+- API: reject-work, dispute, dispute read and evidence, Admin disputes (list, details, chat, resolve), Admin cancel, lift
+  suspension (routes below).
+- Done for 4c: the end-to-end test `Done_4c_reject_dispute_split_refunds_the_customer_part_and_pays_the_contractor_minus_fee_and_fine`.
+- Done for Phase 4 (spec §13 "every arrow on the board has a passing test"): every row 2.4–2.12 and 2.18–2.23 and policies P12–P15,
+  P17, P18, P21, P22 have domain row tests, policy tests and flow tests; the map is in [PHASE-4-REVIEW.md](PHASE-4-REVIEW.md).
+
 **CI** (`.github/workflows/ci.yml`, on push to `main` and every PR)
 - Restore → fail on vulnerable NuGet packages (incl. transitive) → Release build with warnings as errors →
   `dotnet format --verify-no-changes` → domain tests → integration tests against a SQL Server 2022 service
@@ -161,7 +200,9 @@ Tests: 274 domain + 205 integration, green locally (Phase 3b ended at 252 + 193,
 System commands (SendVerificationToken, ActivateContractor, ExpireDirectOffer, MatchContractors, RejectOtherBids,
 CloseBidding, HireContractor, ReturnTaskToDraft, OpenChatChannel, CaptureEscrowFunds, CancelHire, MarkContractFunded,
 VoidAuthorization, ReconcileEscrowFunding, ConfirmEscrowCapture, ConfirmEscrowAuthorization, RefundEscrowInFull,
-AutoApproveWork, ReleaseEscrowFunds, PayoutContractor, MarkTaskCompleted) are never exposed; a test checks that no write route
+AutoApproveWork, ReleaseEscrowFunds, PayoutContractor, MarkTaskCompleted, MarkContractorNoShow, RemindContractorToStartWork,
+RefundEscrowMinusCancellationFee, IssueDiscountCredit, CloseTask, MarkContractDisputed, FreezeEscrow, SplitEscrowFunds,
+PenalizeContractor, OpenContractorFine, CancelContractsForSuspension) are never exposed; a test checks that no write route
 outside the Admin payment tools (D-112) can fund, release or pay out. List endpoints take
 `?page=&pageSize=` (max 100).
 
@@ -219,6 +260,19 @@ outside the Admin payment tools (D-112) can fund, release or pay out. List endpo
 | POST | `/api/job-contracts/{id}/review-contractor` | Customer (of the contract) | 2.26 ReviewContractor; body `rating` (1–5), `comment` |
 | POST | `/api/job-contracts/{id}/review-customer` | Contractor (of the contract) | 2.27 ReviewCustomer; same body |
 | GET | `/api/job-contracts/mine` | any logged-in user | read: my contracts, as customer or contractor |
+| POST | `/api/job-contracts/{id}/cancel` | Customer (of the contract) | 2.4 CancelTask; only Funded (D-113); 409 `JobContract.WorkAlreadyStarted` / `CannotCancel` |
+| POST | `/api/job-contracts/{id}/withdraw` | Contractor (of the contract) | 2.5 WithdrawFromTask; only Funded (D-113) |
+| POST | `/api/tasks/{id}/repost` | Customer (owner) | 2.12 RepostTask: Closed → Draft (D-116) |
+| GET | `/api/wallet/me` | Customer | read model "Discount credit balance" (D-115) |
+| POST | `/api/job-contracts/{id}/reject-work` | Customer (of the contract) | 2.18 RejectWork; only WorkCompleted; dispute window `Marketplace:DisputeWindowAfterRejection` (D-119) |
+| POST | `/api/job-contracts/{id}/dispute` | customer or contractor of the contract | 2.19 RaiseDispute; body `text`, `evidenceUrls`; one per contract (D-121) |
+| GET | `/api/disputes/{id}` | customer or contractor of the contract | the dispute, its evidence and outcome |
+| POST | `/api/disputes/{id}/evidence` | customer or contractor of the contract | AddDisputeEvidence while open (D-121) |
+| GET | `/api/admin/disputes?status=&page=&pageSize=` | Admin | read model "Open disputes with evidence and chat" (`status` Open by default, or All) |
+| GET | `/api/admin/disputes/{id}` · `/api/admin/disputes/{id}/chat` | Admin | one dispute; the parties' chat |
+| POST | `/api/admin/disputes/{id}/resolve` | Admin | 2.22 ResolveDispute; body `outcome`, `contractorPercent`, `note` (D-122) |
+| POST | `/api/admin/job-contracts/{id}/cancel` | Admin | cancel a contract of a suspended contractor, full refund (D-125) |
+| POST | `/api/admin/contractor-profiles/{id}/lift-suspension` | Admin | lift a suspension (D-125) |
 
 Development only: `/swagger`, `/openapi/v1.json`, `/hangfire`.
 
@@ -272,6 +326,15 @@ dotnet run --project src/TaskMarket.Api --launch-profile http
   Release and payout then run through the outbox; the contractor sees fee and net in `payout` on the contract. To simulate a
   payout problem set `Payments:Fake:PayoutOutcome` (`Succeed`, `Decline`, `Unavailable`, `SucceedButResponseLost`,
   `SucceedButNeverAnswer`). Payout retries use `Marketplace:PaymentRetryDelay` and `Marketplace:PayoutMaxRetries` (3).
+- Cancellation after funding (4b): the customer calls `cancel`, the contractor `withdraw`, both only before `start-work`. The
+  refund (minus the late fee) and the payout of the fee run through the outbox. If the contractor has not pressed `start-work`
+  by `ScheduledDate + Marketplace:NoShowGracePeriod` (2 h), the contract is a no-show: full refund, a discount credit of
+  `Marketplace:NoShowDiscountCreditAmount` (`GET /api/wallet/me`), task Closed; the customer can `repost` it as a draft.
+- Reject and dispute (4c): the customer calls `reject-work`; either side calls `dispute` before
+  `Marketplace:DisputeWindowAfterRejection` (48 h) ends, or the customer is refunded in full. An Admin reads
+  `/api/admin/disputes` and resolves with `ForContractor`, `ForCustomer` or `WithSplit` + `contractorPercent`. Penalties follow
+  `Marketplace:PenaltyLadder`; fines (`Marketplace:ContractorFineAmount`) are taken from the next payouts; a suspension keeps
+  jobs within `Marketplace:SuspensionKeepWindow` (24 h) and an Admin lifts it with `lift-suspension`.
 - Payment settings not in spec §10: `Marketplace:PaymentRetryDelay` (1 minute), `Marketplace:PaymentMaxRetries` (30),
   `Marketplace:PaymentConfirmationCutoff` (6 hours), `Marketplace:PaymentConfirmationMaxDuration` (3 days),
   `Payments:Confirmation:Cron` (`0 * * * *`, UTC), `Payments:Reconciliation:Cron` (`0 3 * * *`, UTC) and
@@ -299,9 +362,19 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. Phase 4b on branch `phase-4b` (based on `phase-4a`): rows 2.4–2.8, 2.10–2.12, P12–P15 (refund half of P14), P22.
-2. Phase 4c on branch `phase-4c` (based on `phase-4b`): rows 2.9, 2.18–2.23, P14 (penalty half), P17, P18, P19, P21.
-3. Owner review of the Phase 4 assumptions (listed in the final report); D-110 was changed while building (see DECISIONS.md).
+1. Owner merge of PR #18 (`phase-4-main` → `main`): it brings Phase 4b and 4c to `main` (PR #16 and #17 were merged into their
+   stacked base branches, see D-128). The branches `phase-4a`, `phase-4b` and `phase-4c` are deleted.
+2. Phase 5 when the owner starts it (see "Planned (Phase 5)").
+
+## Planned (Phase 5)
+
+Owner request, 2026-11-29. Not built; to be planned in a review document like Phase 4.
+
+- **Check-in code:** at the job the customer is shown a check-in code (QR code and 6 digits) for the contract.
+- **StartWork requires it:** the contractor enters or scans the customer's code; StartWork is refused without the right code.
+- **"Customer not present" report with GPS:** the contractor can report that the customer is not there, with his GPS position,
+  so a contractor who came but could not start is not marked no-show.
+- Also still planned: real payment gateway with webhooks, frontend, SignalR chat (spec §13 Phase 5).
 
 ## Open items
 
@@ -312,6 +385,11 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 - Test projects are on xunit v2 with `xunit.runner.visualstudio` 4.x (which targets xunit v3). Works today
   (all tests discovered); consider migrating to xunit v3.
 - Outbox messages that exhaust `Outbox:MaxAttempts` are only logged; no Admin view yet.
+- Phase 4b: the discount credit is issued and shown but cannot be spent on a payment yet (owner choice, D-115).
+- Phase 4b: contracts funded before migration `Phase4bCancellationNoShow` have no `NoShowAtUtc` and no P12 timer; recreate the
+  local database (like D-076).
+- Phase 4b: P12 timers and StartWork reminders are not cancelled after StartWork or a cancellation; they do nothing when they
+  fire (like P4, P6, P16).
 - Phase 4a: escrow payments and payouts with `NeedsAdmin` are now settled through the Admin payment tools (D-109 … D-112);
   the Admin still talks to the provider outside the app. There is no Admin screen for the audit log beyond the details endpoints.
 - Phase 3b: AutoApproveWork timers are not cancelled after approval or a revision; they do nothing when they fire (D-096),
@@ -320,9 +398,9 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 - **Phase 5 (real gateway):** besides asking `GetOperationStatusAsync` every hour, handle the provider's webhooks to learn
   payment results (authorization, capture, void, refund) as soon as they are known (D-086, D-092, D-094).
 - Phase 3a: contracts hired before migration `Phase3aPayments` have no P10 timer (D-076); recreate the local database.
-- Phase 3a: P12 (no-show timer on `EscrowFunded`) belongs to Phase 4, so `EscrowFunded` triggers only MarkContractFunded
-  and emails for now.
-- **Phase 4:** inactive account state for `account_valid = false` (spec §2), together with suspension (D-065).
+- Phase 4c: a suspended contractor keeps `account_valid = true` (D-125, ⚠ spec §2 and §9); only unconfirmed accounts are invalid.
+- Phase 4c: P17 and P22 rejection timers are not cancelled after a dispute; they do nothing when they fire.
+- Phase 4c: dispute evidence is text and links only (owner rule 4); no uploads.
 - Phase 2: verification documents are URLs only; no upload/storage (like task photos).
 - Phase 2: P4/P6 timers are not cancelled when the state moves on (they no-op when they fire); Hangfire keeps one
   scheduled job per offer / bidding round.

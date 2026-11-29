@@ -111,6 +111,19 @@ public sealed class TasksController(ISender sender) : ApiController
     }
 
     /// <summary>
+    /// 2.12 RepostTask: a Closed task (contract cancelled, no-show, ...) goes back to Draft (D-116). Then set a new date and
+    /// publish it or send a direct offer as usual.
+    /// </summary>
+    [HttpPost("{id:guid}/repost")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Repost(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new RepostTask(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
     /// CancelTaskBeforeHire (D-051): Draft, OfferPending or Published only; ends the open direct offer and closes open bids.
     /// </summary>
     [HttpPost("{id:guid}/cancel")]

@@ -102,6 +102,59 @@ public sealed class JobContractsController(ISender sender) : ApiController
         return result.Match(_ => NoContent(), Problem);
     }
 
+    /// <summary>
+    /// 2.4 CancelTask (the contract's customer): only after payment and before the work starts (D-113). Free until
+    /// CancellationFreeBefore before the scheduled date; later the cancellation fee goes to the contractor and the rest is
+    /// refunded in the background.
+    /// </summary>
+    [HttpPost("{id:guid}/cancel")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new CancelTask(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
+    /// 2.5 WithdrawFromTask (the contract's contractor): only after payment and before the work starts (D-113). The customer is
+    /// refunded in full.
+    /// </summary>
+    [HttpPost("{id:guid}/withdraw")]
+    [Authorize(Roles = Roles.Contractor)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Withdraw(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new WithdrawFromTask(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
+    /// 2.18 RejectWork (the contract's customer): only while the work waits for approval. Either side may then raise a dispute
+    /// until the dispute window ends; without one the customer is refunded in full (D-119).
+    /// </summary>
+    [HttpPost("{id:guid}/reject-work")]
+    [Authorize(Roles = Roles.Customer)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> RejectWork(Guid id, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new RejectWork(User.GetAccountId(), id), cancellationToken);
+        return result.Match(_ => NoContent(), Problem);
+    }
+
+    /// <summary>
+    /// 2.19 RaiseDispute (the customer or the contractor of the contract): when the work is completed, or rejected and the
+    /// dispute window is open. One dispute per contract. Evidence is text and http(s) links (D-121).
+    /// </summary>
+    [HttpPost("{id:guid}/dispute")]
+    [ProducesResponseType<RaiseDisputeResult>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> RaiseDispute(Guid id, DisputeEvidenceRequest request, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(
+            new RaiseDispute(User.GetAccountId(), id, request.Text, request.EvidenceUrls), cancellationToken);
+        return result.Match(Ok, Problem);
+    }
+
     /// <summary>2.26 ReviewContractor (the contract's customer), once, after the work is approved and paid out of escrow.</summary>
     [HttpPost("{id:guid}/review-contractor")]
     [Authorize(Roles = Roles.Customer)]

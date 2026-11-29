@@ -48,6 +48,30 @@ public interface INotificationService
     /// <summary>2.25 (D-106): tell the contractor that the payout was sent, with the net amount and the platform fee.</summary>
     Task NotifyContractorPaidOutAsync(Guid payoutId, CancellationToken cancellationToken);
 
+    /// <summary>Phase 4 (D-126): tell the parties that the contract ended or needs them; the text depends on <paramref name="notice"/>.</summary>
+    Task NotifyContractNoticeAsync(Guid jobContractId, ContractNotice notice, CancellationToken cancellationToken);
+
+    /// <summary>D-114: remind the contractor at the ScheduledDate to press StartWork before <paramref name="noShowAtUtc"/>.</summary>
+    Task NotifyStartWorkReminderAsync(Guid jobContractId, DateTime noShowAtUtc, CancellationToken cancellationToken);
+
+    /// <summary>2.7 (D-126): tell the customer what was refunded and what the cancellation fee was.</summary>
+    Task NotifyEscrowPartiallyRefundedAsync(
+        Guid jobContractId, decimal refundedAmount, decimal fee, CancellationToken cancellationToken);
+
+    /// <summary>2.10 (D-126): tell the customer about a new discount credit.</summary>
+    Task NotifyDiscountCreditIssuedAsync(
+        Guid customerAccountId, decimal amount, decimal balance, CancellationToken cancellationToken);
+
+    /// <summary>2.19 (D-126): tell the other side and every Admin that a dispute was raised.</summary>
+    Task NotifyDisputeRaisedAsync(Guid disputeTicketId, Guid jobContractId, bool raisedByCustomer, CancellationToken cancellationToken);
+
+    /// <summary>2.9 (D-126): tell the contractor about a warning, a fine or a suspension.</summary>
+    Task NotifyContractorPenalizedAsync(
+        Guid contractorAccountId, string level, int penaltyCount, decimal fineAmount, CancellationToken cancellationToken);
+
+    /// <summary>D-125 (D-126): tell the contractor that an Admin lifted his suspension.</summary>
+    Task NotifyContractorSuspensionLiftedAsync(Guid contractorAccountId, CancellationToken cancellationToken);
+
     /// <summary>D-088: alert every Admin account about payments that need a person to check them.</summary>
     Task NotifyAdminsOfPaymentProblemsAsync(IReadOnlyList<PaymentProblem> problems, CancellationToken cancellationToken);
 }
@@ -74,7 +98,41 @@ public enum PaymentProblemKind
 
     /// <summary>The contractor payout failed after PayoutMaxRetries (D-099).</summary>
     PayoutFailed = 7,
+
+    /// <summary>A contract ended but its escrow could not be refunded: it was not Funded, or it needs an Admin (D-113).</summary>
+    RefundRefused = 8,
+
+    /// <summary>A dispute was raised but its escrow could not be frozen (D-121).</summary>
+    FreezeRefused = 9,
 }
 
 /// <summary>One payment that needs an Admin. Never contains payment method tokens or gateway references.</summary>
 public sealed record PaymentProblem(PaymentProblemKind Kind, Guid JobContractId, Guid? EscrowPaymentId, string Detail);
+
+/// <summary>What happened to a contract, for <see cref="INotificationService.NotifyContractNoticeAsync"/> (D-126).</summary>
+public enum ContractNotice
+{
+    /// <summary>2.4: both sides; the customer gets the money back minus a late fee, which goes to the contractor.</summary>
+    CancelledByCustomer = 1,
+
+    /// <summary>2.5: both sides; the customer gets everything back and may repost the task.</summary>
+    CancelledByContractor = 2,
+
+    /// <summary>2.6: both sides; the customer gets everything back, a discount credit, and may repost the task.</summary>
+    ContractorNoShow = 3,
+
+    /// <summary>2.18: the contractor, with the dispute deadline.</summary>
+    WorkRejected = 4,
+
+    /// <summary>2.22: both sides; the contractor is paid.</summary>
+    DisputeResolvedForContractor = 5,
+
+    /// <summary>2.22: both sides; the customer gets everything back and may repost the task.</summary>
+    DisputeResolvedForCustomer = 6,
+
+    /// <summary>2.22: both sides; the money is split.</summary>
+    DisputeResolvedWithSplit = 7,
+
+    /// <summary>D-125: both sides; the customer gets everything back and the task is back in his drafts.</summary>
+    CancelledForSuspension = 8,
+}

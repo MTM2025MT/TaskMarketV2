@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using TaskMarket.Application.Common.Abstractions;
 using TaskMarket.Application.Execution.Abstractions;
 using TaskMarket.Application.Finance.Abstractions;
+using TaskMarket.Application.Identity.Abstractions;
 using TaskMarket.Domain.Common;
 using TaskMarket.Domain.Finance;
 
@@ -38,6 +39,7 @@ public sealed class AuthorizePaymentMethodHandler(
     IJobContractRepository contracts,
     IEscrowPaymentRepository payments,
     IPaymentGateway gateway,
+    IContractorProfileRepository profiles,
     IPaymentAuditLog audit,
     INotificationService notifications,
     IUnitOfWork unitOfWork,
@@ -57,6 +59,12 @@ public sealed class AuthorizePaymentMethodHandler(
         if (contract.CustomerAccountId != command.CustomerAccountId)
         {
             return DomainErrors.JobContract.NotCustomer;
+        }
+
+        // D-125: a hire with a suspended contractor is not paid; P10 cancels it at the end of the window as usual.
+        if (await profiles.GetByIdAsync(contract.ContractorProfileId, cancellationToken) is { IsSuspended: true })
+        {
+            return DomainErrors.ContractorProfile.Suspended;
         }
 
         var now = clock.UtcNow;

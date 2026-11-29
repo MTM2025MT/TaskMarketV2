@@ -24,10 +24,10 @@ internal sealed class MarketplaceReadService(AppDbContext dbContext) : IMarketpl
         return rows.Select(r => ToDto(r, includePrivate: true)).FirstOrDefault();
     }
 
-    // A cancelled hire no longer counts: that contractor loses the address and phone (D-075).
+    // An ended contract no longer counts: that contractor loses the address and phone (D-075, D-117).
     public Task<Guid?> GetHiredContractorAccountIdAsync(Guid taskId, CancellationToken cancellationToken) =>
         dbContext.JobContracts.AsNoTracking()
-            .Where(c => c.TaskId == taskId && c.Status != JobContractStatus.HireCancelled)
+            .Where(c => c.TaskId == taskId && !JobContract.EndedStatuses.Contains(c.Status))
             .OrderByDescending(c => c.CreatedAtUtc)
             .Select(c => (Guid?)c.ContractorAccountId)
             .FirstOrDefaultAsync(cancellationToken);

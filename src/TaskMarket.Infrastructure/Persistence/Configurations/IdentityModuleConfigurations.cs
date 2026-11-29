@@ -48,6 +48,22 @@ internal sealed class ContractorProfileConfiguration : IEntityTypeConfiguration<
             skills.HasIndex(s => new { s.CategoryId, s.ContractorProfileId });
         });
         builder.Navigation(x => x.Skills).UsePropertyAccessMode(PropertyAccessMode.Field);
+        builder.OwnsMany(x => x.Penalties, penalties =>
+        {
+            penalties.ToTable("ContractorPenalties");
+            penalties.WithOwner().HasForeignKey(p => p.ContractorProfileId);
+            penalties.HasKey(p => p.Id);
+            penalties.Property(p => p.Id).ValueGeneratedNever();
+            penalties.Property(p => p.Level).HasConversion<string>().HasMaxLength(20);
+            penalties.Property(p => p.Reason).HasConversion<string>().HasMaxLength(30);
+
+            // Owner rule 6 (D-123), item O: the same contract never creates two penalties.
+            penalties.HasIndex(p => p.JobContractId).IsUnique();
+        });
+        builder.Navigation(x => x.Penalties).UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        // Item O: two penalties of one contractor at the same moment would both count from the same PenaltyCount.
+        builder.AddRowVersion();
         builder.Ignore(x => x.CategoryIds);
         builder.PrimitiveCollection(x => x.VerificationDocumentUrls)
             .HasField("_verificationDocumentUrls")

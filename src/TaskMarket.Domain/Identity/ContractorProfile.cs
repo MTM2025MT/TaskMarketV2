@@ -13,7 +13,7 @@ public enum ContractorProfileStatus
 
 /// <summary>
 /// Contractor profile attached to a UserAccount (spec rows 0.5 to 0.8).
-/// City and skills (service category ids) were added in Phase 2; penalties and suspension come in Phase 4.
+/// City and skills (service category ids) were added in Phase 2; penalties and suspension in Phase 4c (D-123, D-125).
 /// </summary>
 public sealed class ContractorProfile : AggregateRoot<Guid>
 {
@@ -21,6 +21,7 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
     public const int MaxVerificationDocuments = 10;
 
     private readonly List<ContractorSkill> _skills = [];
+    private readonly List<ContractorPenalty> _penalties = [];
     private List<string> _verificationDocumentUrls = [];
 
     public Guid UserAccountId { get; private set; }
@@ -44,6 +45,14 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
     public string? RejectionReason { get; private set; }
     public DateTime? ActivatedAtUtc { get; private set; }
     public bool IsSuspended { get; private set; }
+
+    /// <summary>2.9: penalties so far; never reset (spec section 9), also not when a suspension is lifted.</summary>
+    public int PenaltyCount { get; private set; }
+
+    public DateTime? SuspendedAtUtc { get; private set; }
+
+    /// <summary>One per contract (owner rule 6, D-123).</summary>
+    public IReadOnlyList<ContractorPenalty> Penalties => _penalties;
 
     /// <summary>Only active, non-suspended contractors can be matched, receive direct offers, or bid.</summary>
     public bool IsAvailableForMatching => Status == ContractorProfileStatus.Active && !IsSuspended;
@@ -180,6 +189,56 @@ public sealed class ContractorProfile : AggregateRoot<Guid>
         Bio = string.IsNullOrWhiteSpace(bio) ? null : bio.Trim();
         PhoneNumber = phoneNumber.Trim();
         AddDomainEvent(new ContractorProfileUpdated(Id, UserAccountId) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.9 System PenalizeContractor -> ContractorWarned / ContractorFined / ContractorSuspended (spec section 9, D-123). A
+    /// penalty is tied to the contract that caused it: a second one for the same contract does nothing and returns false.
+    /// A suspension keeps the account usable (D-125); only new work is blocked.
+    /// </summary>
+    public bool Penalize(Guid jobContractId, PenaltyReason reason, PenaltyLadder ladder, decimal fineAmount, DateTime nowUtc)
+    {
+        if (_penalties.Any(p => p.JobContractId == jobContractId))
+        {
+            return false;
+        }
+
+        PenaltyCount++;
+        var level = ladder.LevelOf(PenaltyCount);
+        var fine = level == PenaltyLevel.Fine ? fineAmount : 0m;
+        _penalties.Add(new ContractorPenalty(Id, jobContractId, PenaltyCount, level, reason, fine, nowUtc));
+        switch (level)
+        {
+            case PenaltyLevel.Warning:
+                AddDomainEvent(new ContractorWarned(Id, UserAccountId, jobContractId, PenaltyCount) { OccurredOnUtc = nowUtc });
+                break;
+
+            case PenaltyLevel.Fine:
+                AddDomainEvent(new ContractorFined(Id, UserAccountId, jobContractId, PenaltyCount, fine) { OccurredOnUtc = nowUtc });
+                break;
+
+            default:
+                IsSuspended = true;
+                SuspendedAtUtc = nowUtc;
+                AddDomainEvent(new ContractorSuspended(Id, UserAccountId, jobContractId, PenaltyCount, nowUtc) { OccurredOnUtc = nowUtc });
+                break;
+        }
+
+        return true;
+    }
+
+    /// <summary>LiftContractorSuspension (Admin only, D-125) -> ContractorSuspensionLifted. PenaltyCount stays.</summary>
+    public ErrorOr<Success> LiftSuspension(Guid adminAccountId, DateTime nowUtc)
+    {
+        if (!IsSuspended)
+        {
+            return DomainErrors.ContractorProfile.NotSuspended;
+        }
+
+        IsSuspended = false;
+        SuspendedAtUtc = null;
+        AddDomainEvent(new ContractorSuspensionLifted(Id, UserAccountId, adminAccountId) { OccurredOnUtc = nowUtc });
         return Result.Success;
     }
 

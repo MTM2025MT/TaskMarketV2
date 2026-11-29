@@ -20,6 +20,12 @@ public enum TaskItemStatus
 
     /// <summary>The hired contractor's work was approved (D-107, owner decision; not in spec section 7). Terminal.</summary>
     Completed = 7,
+
+    /// <summary>
+    /// 2.11 CloseTask: the contract ended after funding without approved work (D-116). The customer may repost it (2.12,
+    /// back to Draft).
+    /// </summary>
+    Closed = 8,
 }
 
 /// <summary>
@@ -85,6 +91,7 @@ public sealed class TaskItem : AggregateRoot<Guid>
     public Guid? JobContractId { get; private set; }
     public DateTime? CancelledAtUtc { get; private set; }
     public DateTime? CompletedAtUtc { get; private set; }
+    public DateTime? ClosedAtUtc { get; private set; }
 
     private TaskItem() { } // EF Core
 
@@ -294,6 +301,44 @@ public sealed class TaskItem : AggregateRoot<Guid>
         Status = TaskItemStatus.Completed;
         CompletedAtUtc = nowUtc;
         AddDomainEvent(new TaskCompleted(Id, jobContractId, CustomerAccountId) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.11 System CloseTask -> TaskClosed (sent by P22, D-116). Only an Assigned task whose contract is
+    /// <paramref name="jobContractId"/>; otherwise (already closed, another contract) it does nothing (D-041). The handler
+    /// checks that the contract has ended without approved work.
+    /// </summary>
+    public ErrorOr<Success> Close(Guid jobContractId, DateTime nowUtc)
+    {
+        if (Status != TaskItemStatus.Assigned || JobContractId != jobContractId)
+        {
+            return Result.Success;
+        }
+
+        Status = TaskItemStatus.Closed;
+        ClosedAtUtc = nowUtc;
+        AddDomainEvent(new TaskClosed(Id, jobContractId, CustomerAccountId) { OccurredOnUtc = nowUtc });
+        return Result.Success;
+    }
+
+    /// <summary>
+    /// 2.12 Customer RepostTask -> TaskReposted (owner choice, D-116): a Closed task goes back to Draft, so the customer can
+    /// set a new date and publish it or send a direct offer as usual. **Spec conflict:** 2.12 says TaskPublished.
+    /// </summary>
+    public ErrorOr<Success> Repost(DateTime nowUtc)
+    {
+        if (Status != TaskItemStatus.Closed)
+        {
+            return DomainErrors.Task.NotClosed;
+        }
+
+        Status = TaskItemStatus.Draft;
+        JobContractId = null;
+        CurrentDirectOfferId = null;
+        BiddingEndsAtUtc = null;
+        ClosedAtUtc = null;
+        AddDomainEvent(new TaskReposted(Id, CustomerAccountId) { OccurredOnUtc = nowUtc });
         return Result.Success;
     }
 

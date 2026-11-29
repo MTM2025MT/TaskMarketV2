@@ -53,6 +53,8 @@ has the role before submitting.
 
 **D-011 · 2026-11-17 · Login requires a confirmed email; `account_valid` = confirmed && contractor not suspended**
 Reason: §2 asks that a suspended contractor or inactive account gets `account_valid = false`.
+Status: **changed in Phase 4c** (D-125, owner decision): a suspension no longer makes `account_valid` false; only an unconfirmed
+or missing account does.
 
 **D-012 · 2026-11-17 · Refresh token: 7 days, rotated on every refresh, stored hashed**
 Reason: not in spec. 64 random bytes, SHA-256 hash in `RefreshTokens`; reuse of a rotated token revokes all of the
@@ -364,6 +366,7 @@ has no rule that depends on its other messages. If two updates race, the later `
 **D-065 · 2026-11-18 · Inactive account state deferred to Phase 4**
 Reason: owner decision. §2 mentions inactive accounts for `account_valid = false`; it will be handled with suspension
 in Phase 4 (open item in PROGRESS.md). Until then `account_valid` stays as in D-011.
+Status: Phase 4c kept the login of a suspended contractor (D-125); no separate "inactive" state was needed.
 
 **D-066 · 2026-11-18 · Bids have no timeout of their own**
 Reason: owner decision. Open bids end with the bidding window, the hire, withdrawal, or the task's cancellation.
@@ -790,7 +793,8 @@ the contractor's business. The contractor now sees the escrow as `Pending`, `Fun
 Planned in [PHASE-4-REVIEW.md](PHASE-4-REVIEW.md), approved by the owner on 2026-11-29 with the owner's nine rules, three planning
 answers and one addition (the StartWork reminder in D-114), and the two assumptions in D-122 and D-123. Built as three PRs: 4a,
 4b, 4c. The owner asked for no questions during the build; choices made without asking are marked **Assumption** and listed in
-the Phase 4 report.
+the Phase 4 report. The owner merged PR #15, #16 and #17 and approved every Phase 4 decision and assumption (D-109 to D-127) on
+2026-11-29.
 
 **D-109 · 2026-11-29 · Admin payment issues list (4a)**
 Reason: §11 "Payouts needing Admin" and the open items of D-086, D-088, D-094 and D-099. `GET /api/admin/payment-issues` (Admin
@@ -799,6 +803,7 @@ role) lists every escrow payment with `NeedsAdmin` (an authorization or capture 
 first, paged. Each item names the stuck operation (Authorize, Capture, Void, Refund, Payout). Details:
 `GET /api/admin/escrow-payments/{id}` and `GET /api/admin/payouts/{id}` show amounts, status, the provider's references (the
 parties never see them, D-080), every gateway call with its key, the last answer and every Admin action.
+**✅ Approved by owner, 2026-11-29.**
 
 **D-110 · 2026-11-29 · Payment audit log**
 Reason: the owner asked for "every attempt, idempotency keys, last gateway answer" and "every Admin action with who and when".
@@ -809,12 +814,14 @@ gateway call and every automatic status lookup. Payment method tokens are never 
 not in the transaction of its result, so a call is recorded even when saving its result fails later, and the write never waits
 for a lock the caller holds. A failed audit write is logged and does not stop the payment flow. Admin actions are saved in the
 same transaction as the change they make.
+**✅ Approved by owner, 2026-11-29.**
 
 **D-111 · 2026-11-29 · "Check the gateway again now"**
 Reason: owner request. `POST /api/admin/escrow-payments/{id}/check-gateway` and `/api/admin/payouts/{id}/check-gateway` ask
 `GetOperationStatusAsync` about the stuck operation's own key, save the answer with the Admin's id (AdminCheck) and return it.
 They change no money state: the Admin decides and records the result. Only while the item needs an Admin (otherwise 409
 `EscrowPayment.NotWaitingForAdmin` / `Payout.NotWaitingForAdmin`).
+**✅ Approved by owner, 2026-11-29.**
 
 **D-112 · 2026-11-29 · "Record the result I confirmed with the provider"**
 Reason: owner request. `POST /api/admin/escrow-payments/{id}/record-result` and `/api/admin/payouts/{id}/record-result`, body
@@ -830,3 +837,193 @@ item needs an Admin; NeedsAdmin is then cleared.
   starts attempt + 1 with a fresh retry budget. This is the only way these keys change.
 A second result at the same moment fails on the rowversion (409); a later one gets 409 NotWaitingForAdmin. Migration
 `Phase4aAdminPaymentTools` adds the audit table and the two counters (existing payments start at 1, so their keys are unchanged).
+**✅ Approved by owner, 2026-11-29.**
+
+**D-113 · 2026-11-29 · Cancellation after funding (owner rule 9; 4b)**
+Reason: owner rule 9, spec rows 2.4, 2.5, 2.7 and §9. `POST /api/job-contracts/{id}/cancel` (Customer, 2.4 CancelTask) and
+`/withdraw` (Contractor, 2.5 WithdrawFromTask): only while the contract is `Funded`. After StartWork → 409
+`JobContract.WorkAlreadyStarted`; before funding or after the end → 409 `JobContract.CannotCancel`. A cancel and a StartWork at
+the same moment are ordered by the contract's rowversion (one gets 409 `Concurrency.Conflict`).
+- Customer: `CancelledByCustomer`, event `TaskCancelledByCustomer` → P13 `RefundEscrowMinusCancellationFee`. Free when
+  ScheduledDate − cancel time ≥ `CancellationFreeBefore` (exactly 24 h before is free), otherwise fee = `CancellationFeePercent`
+  of the escrow, rounded like D-100. The cancel time is stored on the contract (`CancelledAtUtc`), so a refund that runs late
+  still uses it. Refund = amount − fee; fee + refund = amount.
+- Contractor: `CancelledByContractor`, event `TaskCancelledByContractor` → P14 full refund (and the penalty, 4c).
+**⚠ Spec conflict:** §9 allows CancelTask / WithdrawFromTask until WorkCompleted; owner rule 9 refuses them once work started.
+**Assumption:** the cancellation fee is paid to the contractor as a normal Payout, so the platform fee (D-100) is taken from it
+(§15: the fee comes from the contractor's share). A free cancellation is a plain full refund (only `EscrowRefunded`). A fee of
+100 % refunds nothing and needs no gateway call. Before funding there is no cancel endpoint; an unpaid hire ends with P10.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-114 · 2026-11-29 · No-show only by the P12 timer; StartWork reminder (owner rule 3 + addition; 4b)**
+Reason: owner rule 3 and §9. `MarkContractFunded` stores `NoShowAtUtc` = max(ScheduledDate, funded time) + `NoShowGracePeriod`
+and puts it, with the ScheduledDate, in `ContractMarkedFunded`. P12 (`MarkContractorNoShowPolicy`) schedules the System command
+`MarkContractorNoShow` at `NoShowAtUtc`; it does nothing unless the contract is still `Funded` and the time has come (D-041). No
+endpoint: the customer cannot report a no-show; once StartWork was pressed only reject / dispute (4c) remain.
+Owner addition: the same policy schedules System `RemindContractorToStartWork` at the ScheduledDate (at once when the money
+arrived later); it emails the contractor "Please start the work" with the no-show time, only while still `Funded` and once
+(`StartWorkReminderSentAtUtc`, event `StartWorkReminderDue`).
+**⚠ Spec conflict (possible):** §8 says P12 listens to EscrowFunded. It listens to `ContractMarkedFunded` (the contract's own
+copy, D-079), so the timer can never meet a contract whose Funded copy is not written yet.
+**Assumption:** a contract funded after its date gets the full grace period from the funding time. The reminder command and
+event are not in §7 (owner addition). Contracts funded before migration `Phase4bCancellationNoShow` have no no-show timer.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-115 · 2026-11-29 · CustomerWallet and the no-show credit (owner choice; 4b)**
+Reason: row 2.10, P15, §9, §11, planning answer "issue and show only". New aggregate `CustomerWallet` (one per customer, unique
+index, rowversion) with `DiscountCredit` rows (unique per contract). P15 on `ContractorNoShow` → System `IssueDiscountCredit`
+→ `DiscountCreditIssued`, `NoShowDiscountCreditAmount` (50). It acts only for a contract marked `ContractorNoShow` of that
+customer; a second run for the same contract adds nothing; an amount of 0 gives no credit. Read model
+`GET /api/wallet/me` (Customer): balance and credits. The customer is emailed.
+**Open item:** spending the credit on a payment (§9 "can be applied to the next payment") is not built (owner choice).
+**✅ Approved by owner, 2026-11-29.**
+
+**D-116 · 2026-11-29 · Closed tasks and RepostTask to Draft (owner choice; 4b)**
+Reason: owner rule 5 and planning answer. New task status `Closed` (`ClosedAtUtc`). System `CloseTask(TaskId, JobContractId)`
+(2.11) → `TaskClosed`; it acts only when that contract is the task's and has ended without approved work (it reads the
+contract, like MarkTaskCompleted). P22 (`CloseTaskPolicy`) sends it on `TaskCancelledByContractor` and `ContractorNoShow`
+(spec), and also on `TaskCancelledByCustomer`; 4c adds the rejection that stands, the ruling for the customer and the split.
+`POST /api/tasks/{id}/repost` (2.12 RepostTask, the task's customer) moves a `Closed` task back to `Draft` → `TaskReposted`;
+the customer updates the date and publishes or sends a direct offer as usual (409 `Task.NotClosed` otherwise).
+**⚠ Spec conflict:** 2.12 says RepostTask raises TaskPublished; P22 lists only contractor cancel and no-show.
+**Assumption:** a cancellation by the customer also closes the task (the customer may repost it later).
+**✅ Approved by owner, 2026-11-29.**
+
+**D-117 · 2026-11-29 · JobContract statuses of Phase 4**
+Reason: §7 names events, not statuses. 4b: `CancelledByCustomer`, `CancelledByContractor`, `ContractorNoShow` (terminal). These
+and `HireCancelled` are the "ended" statuses (`JobContract.EndedStatuses`): an ended contract is not active, so its contractor
+no longer sees the task's address and phone (D-075), and a later hire of the reposted task is allowed. `MarkContractFunded`
+now does nothing for any contract that was funded before (also once it ended; extends D-104). 4c adds `WorkRejected`, `Disputed`,
+`DisputeResolved` (with `DisputeOutcome`) and `CancelledForSuspension`; `WorkRejected`, `DisputeResolved` and
+`CancelledForSuspension` are ended statuses too, while `Disputed` is active until the ruling.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-118 · 2026-11-29 · Refund kinds; PartiallyRefunded; the contractor's part is paid out (4b)**
+Reason: rows 2.7, 2.8 and D-089. `EscrowPayment` stores `RefundKind` (Full, MinusCancellationFee), `RefundAmount` and
+`ContractorShareAmount` when a refund starts (refund + share = amount). New terminal status `PartiallyRefunded`, events
+`CancellationFeeCharged` + `EscrowPartiallyRefunded` (both, row 2.7). A refund of a funded escrow is started only from `Funded`
+without NeedsAdmin, under the contract's payment lock (D-074); anything else → no money moves, Admins emailed
+(`RefundRefused`), success (like D-098). `RefundEscrowInFull` has two ways in: for an ended contract (P14) and to continue a
+refund in progress (D-091, retries, D-112). Retries, failure and the Admin tools are the same for every refund kind.
+P20 also pays out the contractor's part of `EscrowPartiallyRefunded`; PayoutContractor pays out `Released` → amount,
+`PartiallyRefunded` → contractor's part, nothing else.
+**⚠ Spec conflict (possible):** P20 in §8 lists EscrowReleased and EscrowSplit only.
+**Assumption:** the contractor's contract view now shows the escrow as `Refunded` or `PartiallyRefunded` (with his part), not
+only `Pending` / `Funded` / `Released` (D-080, D-108); the customer's refund amount stays hidden from him.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-119 · 2026-11-29 · A rejection without a dispute stands (owner rule 1; 4c)**
+Reason: owner rule 1, row 2.18, P17. `POST /api/job-contracts/{id}/reject-work` (Customer, only WorkCompleted) → `WorkRejected`,
+`DisputeWindowEndsAtUtc` = rejection + `DisputeWindowAfterRejection` (48 h), event `WorkRejected`; the contractor is emailed the
+deadline. P17 (`RefundAfterRejectionPolicy`) schedules `RefundEscrowInFull` for the window end, and P22 schedules `CloseTask` for
+the same time. Both re-check: only when the contract is still `WorkRejected` (no dispute) and the window has ended does the
+customer get a full refund and the task close. No penalty: the contractor had the chance to dispute.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-120 · 2026-11-29 · RejectWork stops the auto-approve timer (owner rule 2; 4c)**
+Reason: owner rule 2. `RejectWork` moves the contract to `WorkRejected` and clears `AutoApproveAtUtc`, so AutoApproveWork does
+nothing when the old P16 timer fires (D-096). A rejection and the timer at the same moment are ordered by the contract's
+rowversion: exactly one of them wins.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-121 · 2026-11-29 · Disputes: both sides, one per contract, text and links (owner rule 4; 4c)**
+Reason: owner rule 4, rows 2.19 and 2.21, §9. `POST /api/job-contracts/{id}/dispute` (the customer or the contractor of the
+contract) with `text` and `evidenceUrls` → new aggregate `DisputeTicket` (`DisputeRaised`), allowed from `WorkCompleted`, or from
+`WorkRejected` before the window ends (409 `JobContract.DisputeWindowClosed` after it). One dispute per contract ever: a check and
+a unique index (two at the same moment → one 200, one 409), also after the ruling (409 `Dispute.AlreadyExists`).
+Evidence: text (max 2000 characters) and up to 10 http(s) URLs, no uploads; either side adds more while it is open
+(`POST /api/disputes/{id}/evidence`, event `DisputeEvidenceAdded`). The parties read it at `GET /api/disputes/{id}`; the Admin
+reads disputes (open by default), the evidence and the parties' chat (`GET /api/admin/disputes`, `/{id}`, `/{id}/chat`).
+RaiseDispute marks the contract `Disputed` (event `ContractMarkedDisputed`) in the same transaction, under the contract's
+payment lock, so approval, auto-approve and the P17 refund see it at once. P18 then sends `FreezeEscrow` (escrow `Frozen`,
+`EscrowFrozen`; refused → Admins emailed, `FreezeRefused`) and `MarkContractDisputed`, which does nothing. While Frozen, release
+and refund are refused unless they come from the ruling (§9).
+**⚠ Spec conflict (possible):** the contract change comes from RaiseDispute, not only from P18. AddDisputeEvidence is not in §7.
+**Assumption:** a dispute from `WorkCompleted` has no deadline other than the approval or auto-approval; evidence cannot be changed
+or removed; the other side and every Admin are emailed when a dispute is raised.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-122 · 2026-11-29 · Admin rulings and their money (owner rule 5; 4c)**
+Reason: owner rule 5, rows 2.22 and 2.23, P19, P21, §9. `POST /api/admin/disputes/{id}/resolve` (Admin) with `outcome`
+(`ForContractor` | `ForCustomer` | `WithSplit`), `contractorPercent` (1–99, only for a split) and a required `note`. The ticket
+raises the §7 event; the contract becomes `DisputeResolved` with its `DisputeOutcome` in the same transaction (no event of its
+own, like D-035). Two Admins at the same moment: the rowversion lets one win (409 for the other).
+- For the contractor: P19 releases (also from Frozen) → payout (P20) → task Completed (MarkTaskCompleted).
+- For the customer: P14 full refund and a penalty (`LostDispute`), P22 task Closed; the customer may repost it (D-116).
+- Split: P21 `SplitEscrowFunds`: contractor part = round(amount × percent / 100, 2, half away from zero), customer part = amount
+  − contractor part (they always add up); the customer part is refunded (`RefundKind.Split`), then `EscrowSplit` and P20 pays the
+  contractor part, with the platform fee (D-100) taken from that part only. A part of 0.00 skips its call. No penalty; P22
+  closes the task.
+- A ruling before FreezeEscrow ran still moves the money (the commands accept Funded or Frozen); the late FreezeEscrow does
+  nothing because the dispute is no longer open.
+**✅ Assumption approved by owner, 2026-11-29:** no reviews after a dispute (D-102 unchanged).
+**Assumption:** after a split the task is Closed, so the customer may repost the rest of the work.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-123 · 2026-11-29 · Penalties, one per contract (owner rule 6; 4c)**
+Reason: owner rule 6, row 2.9, §9. P14 sends System `PenalizeContractor(ContractorProfileId, JobContractId)` on
+`TaskCancelledByContractor`, `ContractorNoShow` and `DisputeResolvedForCustomer`; it reads the contract and penalizes only those
+causes. `ContractorProfile` keeps `PenaltyCount` (never reset) and `ContractorPenalty` rows (number, level, reason, fine) with a
+unique index on `JobContractId`: the same contract never gives two penalties, also with outbox duplicates. `ContractorProfiles`
+now has a rowversion, so two penalties of one contractor at the same moment are counted one after the other. Ladder from
+`Marketplace:PenaltyLadder`: 1 → `ContractorWarned`, 2–5 → `ContractorFined` (`ContractorFineAmount`), 6 → `ContractorSuspended`.
+The contractor is emailed each step.
+**✅ Assumption approved by owner, 2026-11-29:** a penalty after a lifted suspension (7th and later) suspends again.
+**Assumption:** with another ladder, a count between FineTo and SuspensionAt is a fine.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-124 · 2026-11-29 · Fines are taken from the next payouts (owner rule 7; 4c)**
+Reason: owner rule 7. New Finance aggregate `ContractorFine` (one per contract, unique index): `ContractorFined` →
+`OpenContractorFinePolicy` → System `OpenContractorFine` → `ContractorFineOpened`. When a Payout is created (first attempt), under a
+per-contractor lock (`PaymentLocks.ForContractorFines`) and in the same transaction, the open fines are taken oldest first from
+what is left after the platform fee (`Payout.FineDeducted`, `ContractorFineCollected`); fee + fines + net = gross and the net never
+goes below 0. A payout left at 0 is paid out with no gateway call. The open amount shows on `GET /api/contractor-profiles/me`
+(`openFineAmount`, with `penaltyCount`, `lastPenaltyLevel`, `isSuspended`); the payout email names the fine taken.
+**⚠ Spec conflict:** the aggregate, the command and the events are not in §6 and §7 (owner rule).
+**Assumption:** a fine taken from a payout that later fails for good stays paid (the platform kept the money); the Admin settles
+the payout with the 4a tools. A fine of 0 is not opened.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-125 · 2026-11-29 · Suspension keeps the login and blocks only new work (owner rule 8 + planning answer; 4c)**
+Reason: owner rule 8 and the planning answer. `account_valid` no longer looks at the suspension (D-011 changed): the contractor
+must be able to finish his kept jobs, and his customer side is not affected.
+**⚠ Spec conflict:** §2 and §9 say a suspended contractor gets `account_valid = false`.
+Blocked while suspended: direct offers to him and bids (`ContractorProfile.NotAvailable`, as before), matching, accepting a direct
+offer, counter-offer, bid or counter-bid with him, and paying a hire with him (409 `ContractorProfile.Suspended`).
+Sweep: on `ContractorSuspended`, and on every `ContractMarkedFunded` of a suspended contractor (a payment that lands later), System
+`CancelContractsForSuspension` cancels each of his `Funded` contracts whose ScheduledDate is later than the suspension time +
+`Marketplace:SuspensionKeepWindow` (24 h): `CancelledForSuspension`, `ContractCancelledForSuspension` → full refund, no fee, no
+penalty, task back to Draft (ReturnTaskToDraft), both sides emailed (the customer that he can publish it again). Started work and
+jobs inside the keep window stay. An Admin can cancel any of his contracts after funding and before approval that is not in a
+rejection or dispute (`POST /api/admin/job-contracts/{id}/cancel`, same result, `CancelledByAdminAccountId`; 409
+`JobContract.ContractorNotSuspended` when the contractor is not suspended). Only an Admin lifts a suspension
+(`POST /api/admin/contractor-profiles/{id}/lift-suspension`, `ContractorSuspensionLifted`, emailed; PenaltyCount stays).
+**⚠ Spec conflict:** `SuspensionKeepWindow`, the sweep command, the lift command and their events are not in §7 and §10.
+**Assumption:** an unpaid hire with a suspended contractor cannot be paid, so P10 cancels it at the end of the payment window as
+usual; counter-offers and counter-bids can still be sent, but not accepted.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-126 · 2026-11-29 · Phase 4 emails**
+Reason: §12 notifications. One method per kind of notice (`NotifyContractNoticeAsync`), at-least-once like D-046.
+4b: StartWork reminder (contractor, D-114); customer cancel (both sides), contractor withdrawal (both), no-show (both); partial
+refund with the fee (customer); discount credit (customer). The existing refund email now also fits a refund after a
+cancellation or no-show. 4c: rejection with the dispute deadline (contractor); dispute raised (the other side and every Admin);
+ruling (both sides); warning, fine, suspension and lift (contractor); cancellation for a suspension (both sides); the payout email
+names the fines taken.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-127 · 2026-11-29 · Daily reconciliation knows the Phase 4 states**
+Reason: D-087, D-105. 4b adds, reported to the Admins after the grace period: an ended contract (cancel, no-show) whose escrow
+is still `Funded` ("the refund did not start"); a `Refunded` / `PartiallyRefunded` escrow whose contract still runs or is
+approved; a `PartiallyRefunded` escrow whose parts do not add up to the amount; a `PartiallyRefunded` escrow without a payout of
+the contractor's part. A `Refunding` escrow with no change was already reported (D-087). 4c adds: a `Disputed` contract whose
+escrow is neither Funded nor Frozen; a `Frozen` escrow whose contract is not in an open dispute (also "the ruling did not move
+the money"); a rejection whose window has ended or a ruling whose escrow is still Funded; a `Split` escrow without a payout of the
+contractor part, or whose parts do not add up; a Released escrow is fine for a ruling for the contractor.
+**✅ Approved by owner, 2026-11-29.**
+
+**D-128 · 2026-11-29 · Stacked PRs: retarget to `main` before merging**
+Reason: PR #16 and #17 were based on `phase-4a` and `phase-4b`. GitHub retargets a PR to `main` only when its base branch is
+deleted; the base branches still existed, so #16 merged into `phase-4a` and #17 into `phase-4b`, and `main` got only 4a. PR #18
+(`phase-4-main`, made from `phase-4b`, which holds 4a, 4b and 4c) brings 4b and 4c to `main`. From now on: after a base PR is
+merged, delete its branch (CLAUDE.md rule) or retarget the next PR to `main` before merging it; the PR description says so.

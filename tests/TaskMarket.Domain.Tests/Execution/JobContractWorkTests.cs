@@ -15,7 +15,7 @@ public class JobContractWorkTests
     {
         var contract = JobContract.Hire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Price, Now.AddDays(7),
             HireSource.DirectOffer, Guid.NewGuid(), TimeSpan.FromHours(24), Now).Value;
-        contract.MarkFunded(Guid.NewGuid(), contract.Id, escrowIsFunded: true, Price, Now);
+        contract.MarkFunded(Guid.NewGuid(), contract.Id, escrowIsFunded: true, Price, TimeSpan.FromHours(2), Now);
         contract.ClearDomainEvents();
         return contract;
     }
@@ -247,7 +247,7 @@ public class JobContractWorkTests
         {
             var status = contract.Status;
 
-            contract.MarkFunded(Guid.NewGuid(), contract.Id, escrowIsFunded: true, Price, Now).IsError.ShouldBeFalse();
+            contract.MarkFunded(Guid.NewGuid(), contract.Id, escrowIsFunded: true, Price, TimeSpan.FromHours(2), Now).IsError.ShouldBeFalse();
 
             contract.DomainEvents.ShouldBeEmpty();
             contract.Status.ShouldBe(status);

@@ -102,3 +102,31 @@ public sealed record EscrowReleased(
     Guid JobContractId,
     Guid CustomerAccountId,
     decimal Amount) : DomainEvent;
+
+/// <summary>2.7 RefundEscrowMinusCancellationFee (with EscrowPartiallyRefunded): the customer pays the cancellation fee (D-113).</summary>
+public sealed record CancellationFeeCharged(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    decimal Fee) : DomainEvent;
+
+/// <summary>
+/// 2.7 RefundEscrowMinusCancellationFee (with CancellationFeeCharged; triggers P20, D-118): <paramref name="RefundedAmount"/>
+/// went back to the customer and <paramref name="ContractorShare"/> is paid out to the contractor. They add up to the escrow.
+/// </summary>
+public sealed record EscrowPartiallyRefunded(
+    Guid EscrowPaymentId,
+    Guid JobContractId,
+    Guid CustomerAccountId,
+    decimal RefundedAmount,
+    decimal ContractorShare) : DomainEvent;
+
+/// <summary>2.20 FreezeEscrow (P18): a dispute is open; only the ruling may move the money (§9).</summary>
+public sealed record EscrowFrozen(Guid EscrowPaymentId, Guid JobContractId, Guid CustomerAccountId, decimal Amount) : DomainEvent;
+
+/// <summary>
+/// 2.23 SplitEscrowFunds (triggers P20): <paramref name="CustomerPart"/> went back to the customer, <paramref name="ContractorPart"/>
+/// is paid out to the contractor. They add up to the escrow (owner rule 5, D-122).
+/// </summary>
+public sealed record EscrowSplit(
+    Guid EscrowPaymentId, Guid JobContractId, Guid CustomerAccountId, decimal CustomerPart, decimal ContractorPart) : DomainEvent;
