@@ -26,6 +26,7 @@ public sealed class CaptureEscrowFundsHandler(
     IEscrowPaymentRepository payments,
     IJobContractRepository contracts,
     IPaymentGateway gateway,
+    IPaymentAuditLog audit,
     IJobScheduler scheduler,
     IUnitOfWork unitOfWork,
     IClock clock,
@@ -82,7 +83,9 @@ public sealed class CaptureEscrowFundsHandler(
         var request = new CapturePaymentRequest(
             payment.CaptureIdempotencyKey(), payment.Amount, payment.GatewayAuthorizationReference!);
         var result = await PaymentGatewayCaller.CallAsync(
-            () => gateway.CaptureAsync(request, cancellationToken), logger, "capture", payment.Id);
+            () => gateway.CaptureAsync(request, cancellationToken),
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Capture, request.IdempotencyKey), audit, clock, logger,
+            cancellationToken);
 
         switch (result.Outcome)
         {

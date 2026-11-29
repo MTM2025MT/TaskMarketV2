@@ -31,6 +31,7 @@ public sealed class ConfirmEscrowCaptureHandler(
     IEscrowPaymentRepository payments,
     IJobContractRepository contracts,
     IPaymentGateway gateway,
+    IPaymentAuditLog audit,
     IJobScheduler scheduler,
     IUnitOfWork unitOfWork,
     IClock clock,
@@ -50,8 +51,9 @@ public sealed class ConfirmEscrowCaptureHandler(
             return Result.Success; // settled, or handed to the Admins
         }
 
-        var status = await PaymentGatewayCaller.GetStatusAsync(
-            gateway, payment.CaptureIdempotencyKey(), logger, payment.Id, cancellationToken);
+        var status = await PaymentGatewayCaller.GetStatusAsync(gateway,
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Capture, payment.CaptureIdempotencyKey()), audit, clock, logger,
+            cancellationToken);
         var needsRefund = false;
 
         await using (var transaction = await unitOfWork.BeginExclusiveTransactionAsync(

@@ -24,6 +24,7 @@ public sealed class VoidAuthorizationHandler(
     IJobContractRepository contracts,
     IEscrowPaymentRepository payments,
     IPaymentGateway gateway,
+    IPaymentAuditLog audit,
     IJobScheduler scheduler,
     IUnitOfWork unitOfWork,
     IClock clock,
@@ -64,7 +65,9 @@ public sealed class VoidAuthorizationHandler(
 
         var request = new VoidAuthorizationRequest(payment.VoidIdempotencyKey(), payment.GatewayAuthorizationReference!);
         var result = await PaymentGatewayCaller.CallAsync(
-            () => gateway.VoidAuthorizationAsync(request, cancellationToken), logger, "void", payment.Id);
+            () => gateway.VoidAuthorizationAsync(request, cancellationToken),
+            PaymentAuditTarget.ForEscrow(payment.Id, PaymentOperation.Void, request.IdempotencyKey), audit, clock, logger,
+            cancellationToken);
 
         var now = clock.UtcNow;
         switch (result.Outcome)

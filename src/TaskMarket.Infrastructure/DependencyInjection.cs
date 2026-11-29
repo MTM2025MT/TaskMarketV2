@@ -15,6 +15,7 @@ using TaskMarket.Application.Communication.Queries;
 using TaskMarket.Application.Execution.Abstractions;
 using TaskMarket.Application.Execution.Queries;
 using TaskMarket.Application.Finance.Abstractions;
+using TaskMarket.Application.Finance.Queries;
 using TaskMarket.Application.Identity.Abstractions;
 using TaskMarket.Application.Identity.Queries;
 using TaskMarket.Application.Marketplace.Abstractions;
@@ -84,6 +85,8 @@ public static class DependencyInjection
         services.AddScoped<IJobContractReadService, JobContractReadService>();
         services.AddScoped<IEscrowPaymentRepository, EscrowPaymentRepository>();
         services.AddScoped<IPayoutRepository, PayoutRepository>();
+        services.AddScoped<IPaymentAuditLog, PaymentAuditLog>();
+        services.AddScoped<IAdminPaymentReadService, AdminPaymentReadService>();
         services.AddScoped<IReviewRepository, ReviewRepository>();
         services.AddScoped<IEscrowReconciliationReader, EscrowReconciliationReader>();
         services.AddScoped<IChatChannelRepository, ChatChannelRepository>();

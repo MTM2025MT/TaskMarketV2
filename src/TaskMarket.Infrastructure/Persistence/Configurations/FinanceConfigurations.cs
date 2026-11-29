@@ -55,3 +55,23 @@ internal sealed class PayoutConfiguration : IEntityTypeConfiguration<Payout>
         builder.Ignore(x => x.DomainEvents);
     }
 }
+
+internal sealed class PaymentAuditEntryConfiguration : IEntityTypeConfiguration<PaymentAuditEntry>
+{
+    public void Configure(EntityTypeBuilder<PaymentAuditEntry> builder)
+    {
+        // D-110: append-only, no foreign keys, so a row can be written at once outside the operation's own transaction.
+        builder.ToTable("PaymentAuditEntries");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).ValueGeneratedNever();
+        builder.Property(x => x.Kind).HasConversion<string>().HasMaxLength(30);
+        builder.Property(x => x.Operation).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.IdempotencyKey).HasMaxLength(PaymentAuditEntry.ValueLength).IsRequired();
+        builder.Property(x => x.Outcome).HasMaxLength(PaymentAuditEntry.ValueLength).IsRequired();
+        builder.Property(x => x.Reference).HasMaxLength(PaymentAuditEntry.ValueLength);
+        builder.Property(x => x.FailureCode).HasMaxLength(PaymentAuditEntry.ValueLength);
+        builder.Property(x => x.Note).HasMaxLength(PaymentAuditEntry.NoteLength);
+        builder.HasIndex(x => new { x.EscrowPaymentId, x.AtUtc });
+        builder.HasIndex(x => new { x.PayoutId, x.AtUtc });
+    }
+}

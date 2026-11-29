@@ -1,0 +1,242 @@
+# Phase 4 – review document (plan)
+
+Scope: rows 2.4–2.12, 2.18–2.23, policies P12–P15, P17, P18, P21, P22, Admin tools for payments and disputes (spec §13).
+Three PRs, built in order, each branch based on the previous one: 4a → 4b → 4c.
+
+_Status: approved by the owner on 2026-11-29, including the two assumptions in D-122 and D-123. Built so far: 4a (PR on branch `phase-4a`); test names are written next to each item as it is built. Planning answers from the owner (2026-11-28) are included: suspension keeps
+login (D-125), RepostTask goes to Draft (D-116), discount credit is issued and shown only (D-115), StartWork reminder
+(D-114)._
+
+## 1. Endpoints
+
+**4a – Admin payment tools (Admin only)**
+- GET /api/admin/payment-issues?page=&pageSize= – Admin – everything that needs a person: escrow waiting for confirmation
+  past PaymentConfirmationMaxDuration (capture or authorization), void or refund failed for good, payout Failed.
+- GET /api/admin/escrow-payments/{id} · GET /api/admin/payouts/{id} – Admin – amounts, status, every gateway call (key,
+  outcome, reference, failure code, time), last gateway answer, every Admin action.
+- POST /api/admin/escrow-payments/{id}/check-gateway · /api/admin/payouts/{id}/check-gateway – Admin – ask the provider
+  now about the stuck operation's own key. Stores and returns the answer; changes no money state.
+- POST /api/admin/escrow-payments/{id}/record-result · /api/admin/payouts/{id}/record-result – Admin – body
+  `result` (Succeeded | DidNotHappen), `providerReference` (optional), `note` (required). Only while NeedsAdmin.
+
+**4b – Cancellation after funding, no-show**
+- POST /api/job-contracts/{id}/cancel – customer of the contract – 2.4 CancelTask (only Funded).
+- POST /api/job-contracts/{id}/withdraw – contractor of the contract – 2.5 WithdrawFromTask (only Funded).
+- POST /api/tasks/{id}/repost – customer (owner) – 2.12 RepostTask: Closed → Draft.
+- GET /api/wallet/me – Customer – read model "Discount credit balance".
+- GET /api/job-contracts/{id} – both parties – adds cancellation (who, when, fee, refund) and no-show time.
+- System only: MarkContractorNoShow (2.6), RefundEscrowMinusCancellationFee (2.7), RefundEscrowInFull (2.8, new triggers),
+  IssueDiscountCredit (2.10), CloseTask (2.11), StartWork reminder (D-114).
+
+**4c – Reject, dispute, ruling, penalties**
+- POST /api/job-contracts/{id}/reject-work – customer – 2.18 RejectWork (only WorkCompleted).
+- POST /api/job-contracts/{id}/dispute – customer or contractor – 2.19 RaiseDispute; body `text`, `evidenceUrls`.
+- POST /api/disputes/{id}/evidence – either party – add text + URLs while the dispute is open.
+- GET /api/disputes/{id} – either party – dispute, evidence, outcome.
+- GET /api/admin/disputes?status=Open&page= – Admin – read model "Open disputes with evidence and chat".
+- GET /api/admin/disputes/{id} (+ /chat?page=) – Admin – evidence, contract, escrow, the parties' chat.
+- POST /api/admin/disputes/{id}/resolve – Admin – 2.22; body `outcome` (ForContractor | ForCustomer | WithSplit),
+  `contractorPercent` (1–99, split only), `note`.
+- POST /api/admin/contractor-profiles/{id}/lift-suspension – Admin – lift a suspension.
+- POST /api/admin/job-contracts/{id}/cancel – Admin – cancel a contract of a suspended contractor; full refund.
+- GET /api/contractor-profiles/me – contractor – adds penalty count, last level, open fine amount, suspended.
+- System only: FreezeEscrow (2.20), MarkContractDisputed (2.21), SplitEscrowFunds (2.23), PenalizeContractor (2.9),
+  OpenContractorFine, CancelContractForSuspension.
+
+Wrong person → 403, wrong state → 409, bad input → 400, a change at the same moment → 409 (rowversion).
+
+## 2. State flow
+
+JobContract (Phase 4 part; `Disputed` is the §6 "disputed flag" as a status):
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    Funded --> CancelledByCustomer: CancelTask (4b)
+    Funded --> CancelledByContractor: WithdrawFromTask (4b)
+    Funded --> ContractorNoShow: MarkContractorNoShow – P12 (4b)
+    Funded --> CancelledForSuspension: suspension sweep / Admin (4c)
+    Funded --> WorkStarted: StartWork
+    WorkStarted --> CancelledForSuspension: Admin (4c)
+    WorkStarted --> WorkCompleted: CompleteWork
+    WorkCompleted --> WorkApproved: Approve / AutoApprove
+    WorkCompleted --> WorkRejected: RejectWork (4c)
+    WorkCompleted --> Disputed: RaiseDispute (4c)
+    WorkRejected --> Disputed: RaiseDispute before window end
+    Disputed --> DisputeResolved: ResolveDispute (Admin)
+```
+
+WorkRejected with no dispute by the window end is final (refund, P17). Task after the end: Closed (customer cancel,
+contractor cancel, no-show, rejection stands, customer wins, split), Completed (contractor wins), Draft (suspension).
+
+EscrowPayment and Payout (Phase 4 part):
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    Funded --> Refunding: full (P14, P17, suspension) / minus fee (P13)
+    Funded --> Frozen: FreezeEscrow (P18)
+    Frozen --> Released: contractor wins (P19)
+    Frozen --> Refunding: customer wins (P14) / split (P21)
+    Refunding --> Refunded: full
+    Refunding --> PartiallyRefunded: minus fee – fee paid out (P20)
+    Refunding --> Split: customer part back – contractor part paid out (P20)
+    Refunding --> RefundFailed: declined / no answer – NeedsAdmin
+    RefundFailed --> Refunding: Admin "did not happen" – new key (4a)
+    RefundFailed --> Refunded: Admin "succeeded" (or PartiallyRefunded / Split)
+```
+
+Admin (4a) also settles: AwaitingConfirmation (capture) and unconfirmed authorization → Funded / FundingFailed /
+AuthorizationFailed; VoidFailed → Voided, or Voiding with a new key; payout Failed → PaidOut, or Paying with a new key.
+
+Dispute (DisputeTicket):
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Open: RaiseDispute – one per contract
+    Open --> Open: AddDisputeEvidence
+    Open --> ResolvedForContractor: Admin
+    Open --> ResolvedForCustomer: Admin
+    Open --> ResolvedWithSplit: Admin (contractor %)
+```
+
+Penalty (one per contract) and fine:
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    [*] --> Warning: PenaltyCount = 1
+    [*] --> Fine: count 2–5
+    [*] --> Suspension: count ≥ 6
+    Fine --> FineOpen
+    FineOpen --> FinePartlyPaid: taken from a payout
+    FinePartlyPaid --> FinePaid: taken from a payout
+    FineOpen --> FinePaid: taken from a payout
+    Suspension --> Lifted: Admin
+```
+
+## 3. Things to look at carefully
+
+**4a**
+- A. Two Admins, or an Admin and a background job, on the same item: rowversion on EscrowPayment / Payout; record-result
+  only while NeedsAdmin, the second one → 409.
+  Tests: `A_Two_Admin_results_at_the_same_moment_only_one_counts`, `A_Two_Admin_results_for_one_payout_at_the_same_moment_only_one_counts`,
+  `Given_result_already_recorded_When_Admin_records_again_Then_NotWaitingForAdmin` (4 cases),
+  `Given_payout_not_failed_When_Admin_records_a_result_Then_NotWaitingForAdmin`.
+- B. A new key only after "did not happen" (void `void-{a}-{n}`, refund `refund-{a}-{n}`, payout attempt + 1). "Succeeded"
+  never calls the gateway; "check" never changes state.
+  Tests: `B_A_failed_payout_gets_a_new_key_only_after_did_not_happen_and_is_then_paid_once`,
+  `B_Admin_succeeded_settles_a_failed_payout_without_calling_the_gateway`,
+  `B_Admin_records_a_failed_void_as_did_not_happen_and_it_is_voided_with_a_new_key`,
+  `Given_void_failed_When_Admin_records_did_not_happen_Then_void_starts_again_with_a_new_key`,
+  `Given_refund_failed_When_Admin_records_did_not_happen_Then_refund_starts_again_with_a_new_key`,
+  `Given_payout_failed_When_Admin_records_did_not_happen_Then_next_attempt_has_a_new_key_and_fresh_retries`.
+- C. Admin records "capture succeeded" for a hire that was cancelled meanwhile → refund, under the contract payment lock
+  (D-074), same as ConfirmEscrowCapture.
+  Tests: `C_Admin_confirms_a_capture_after_the_hire_was_cancelled_and_the_money_is_refunded`,
+  `C_Admin_confirms_a_timed_out_capture_and_the_contract_is_funded`,
+  `Given_capture_timed_out_When_Admin_records_succeeded_and_hire_cancelled_Then_refund_starts`.
+- Also: timed-out authorizations (`Admin_records_that_a_timed_out_authorization_did_not_happen_and_the_payment_is_unlocked`,
+  `..._succeeded_and_its_hold_is_voided`), Admin only + input checks (`Payment_tools_are_for_Admins_only_and_check_their_input_and_state`),
+  audit of normal calls (`Every_gateway_call_is_in_the_audit_log_with_its_key_and_answer`). Domain class `AdminPaymentResultTests`.
+
+**4b**
+- D. Cancel vs StartWork at the same moment: rowversion on JobContract, one wins; cancel after StartWork → 409.
+- E. The fee is decided by the cancel time carried in the event, not by when the refund runs. Exactly ScheduledDate −
+  CancellationFreeBefore is free. fee + refund = escrow amount; fee 0 → plain full refund.
+- F. No-show timer: `NoShowAtUtc` = max(ScheduledDate, funded time) + NoShowGracePeriod, stored on the contract. Before
+  it, or after StartWork / cancel → nothing. P12 starts on ContractMarkedFunded, so the timer never meets an unfunded copy.
+  The StartWork reminder at ScheduledDate is sent only while still Funded, once (a late or repeated timer sends nothing).
+- G. Duplicates (outbox): refund, credit, close task and penalty each happen once (state checks + unique per contract).
+- H. A failed refund goes to the 4a list; the fee's payout starts only after the partial refund succeeded.
+
+**4c**
+- I. Reject vs auto-approve at the same moment: rowversion; auto-approve after reject → nothing; reject after → 409.
+- J. Dispute vs the P17 refund at the window end: both run under the contract payment lock; dispute at/after the end →
+  409; the refund never starts for a Disputed contract.
+- K. Dispute vs approve / auto-approve: RaiseDispute sets the contract Disputed in the same transaction; rowversion.
+- L. Second dispute, or a dispute after the ruling → 409 (unique index on contract); two Admin rulings → one wins.
+- M. Ruling before FreezeEscrow ran (outbox lag): the ruling's money commands accept Funded or Frozen; a late FreezeEscrow
+  for a resolved dispute does nothing.
+- N. Split money: contractor part = round(amount × % / 100, 2, half away from zero), customer part = amount − contractor
+  part, so they add up exactly; platform fee only on the contractor part (D-100); a part of 0.00 skips its call.
+- O. Same contract penalized twice → one penalty (unique index + check). Two contracts penalized at the same moment →
+  rowversion on ContractorProfile, the count stays right.
+- P. Fines: two payouts for one contractor at the same moment take the fine once (per-contractor lock). Fee first, then
+  fine; the payout never goes below 0; net 0 → paid with no gateway call.
+- Q. Suspension sweep vs StartWork at the same moment: rowversion, a started contract is kept. Keep-window boundary.
+  A payment that lands after suspension is cancelled by the same rule.
+- R. Reconciliation (D-087) knows the new states: Frozen ↔ open dispute, ended contract ↔ escrow still Funded, Split /
+  PartiallyRefunded ↔ payout of the contractor part, refund + contractor part = amount.
+
+End-to-end, one per part:
+- 4a – refund fails → listed → Admin checks → "did not happen" → refunded with a new key → audit shows who and when.
+  Test: `Done_4a_a_failed_refund_is_listed_checked_and_refunded_with_a_new_key_after_did_not_happen`.
+- 4b – late customer cancel → fee paid to the contractor, rest refunded; no-show → full refund, credit, task Closed, repost.
+- 4c – reject → contractor disputes → Admin splits 70 % → customer part refunded, contractor paid minus fee and open fine.
+
+## 4. Decisions (details go in DECISIONS.md)
+
+- D-109 – 4a issue list: escrow NeedsAdmin (unconfirmed capture or authorization, VoidFailed, RefundFailed) and payout
+  Failed. Newest first, paged.
+- D-110 – Payment audit log: one row per gateway call and per Admin action (who, when, key, answer, note). Built: a gateway
+  call is written at once in its own save (so it is kept even if saving the result fails); an Admin action is saved in the
+  same transaction as its change (see DECISIONS.md).
+- D-111 – "Check the gateway" asks GetOperationStatusAsync with the stuck operation's key and stores the answer. No state change.
+- D-112 – "Record the result": Succeeded → the normal success step for that operation. DidNotHappen → the normal failure
+  step, and for void / refund / payout one new attempt with a new key. NeedsAdmin is cleared. No new key any other way.
+- D-113 – Owner rule 9: CancelTask / WithdrawFromTask only while Funded. Free if ScheduledDate − cancel time ≥
+  CancellationFreeBefore, else fee = CancellationFeePercent of the amount (D-100 rounding). The fee goes to the contractor
+  as a payout (platform fee taken from it, §15), the rest is refunded. Contractor cancel: full refund + penalty.
+  **⚠ Spec conflict:** §9 allows cancel until WorkCompleted. Before funding: 409 (no cancel; P10 handles unpaid hires).
+- D-114 – Owner rule 3: no-show only by the P12 timer (System, no endpoint), only while Funded and from NoShowAtUtc
+  (item F). P12 listens to ContractMarkedFunded. **⚠ Spec conflict (possible):** §8 says EscrowFunded.
+  Owner addition: at ScheduledDate the contractor is emailed a reminder to press StartWork (timer from the same policy;
+  sent only if the contract is still Funded when it fires, at most once), so a contractor who is there but forgot is not
+  marked no-show. A contract funded after ScheduledDate gets the reminder at once.
+- D-115 – Owner choice: CustomerWallet issues NoShowDiscountCreditAmount once per contract and shows the balance. It is
+  not spent on payments yet (open item).
+- D-116 – Owner choice: every end without approval closes the task (Closed). RepostTask: Closed → Draft, event
+  TaskReposted. P22 also on customer cancel, rejection stands (timer at window end), customer wins and split.
+  **⚠ Spec conflict:** 2.12 says TaskPublished; P22 lists only contractor cancel and no-show.
+- D-117 – New JobContract statuses (diagram above). Ended statuses are not active (the contractor loses the address).
+- D-118 – EscrowPayment: Frozen, PartiallyRefunded, Split; Refunding stores refund amount and contractor part. P20 also
+  pays the contractor part of EscrowPartiallyRefunded. **⚠ Spec conflict (possible):** P20 lists Released and Split only.
+- D-119 – Owner rule 1: no dispute by the window end → full refund, no penalty, task Closed.
+- D-120 – Owner rule 2: RejectWork moves the contract to WorkRejected, so the old auto-approve timer does nothing.
+- D-121 – Owner rule 4: both sides; one dispute per contract ever; from WorkCompleted, or from WorkRejected before the
+  window ends. Evidence = text + http(s) URLs, the other side may add evidence while Open. Admin reads the chat. RaiseDispute
+  marks the contract Disputed in the same transaction; P18's MarkContractDisputed then does nothing.
+  **⚠ Spec conflict (possible):** the contract change comes from RaiseDispute, not only from P18.
+- D-122 – Owner rule 5: the three rulings; the contract becomes DisputeResolved in the ruling transaction (no own event,
+  like D-035). Contractor wins → release, payout, task Completed. Customer wins → full refund, penalty, task Closed.
+  Split → money per item N, no penalty, task Closed. **Assumption:** no reviews after a dispute (D-102 unchanged).
+- D-123 – Owner rule 6: penalties stored per contract (unique JobContractId); rowversion on ContractorProfile; ladder from
+  config; a penalty after a lifted suspension (7th+) suspends again.
+- D-124 – Owner rule 7: ContractorFined → OpenContractorFine (Finance). The open fine is taken at payout creation, oldest
+  first, after the platform fee, under a per-contractor lock; never below 0; shown as an open amount on the profile. A fine
+  taken from a payout that later fails stays paid (the platform kept the money). **⚠ Spec conflict:** command not in §7.
+- D-125 – Owner rule 8 + planning answer: account_valid stays true while suspended. **⚠ Spec conflict** (§9, D-011).
+  Blocked: direct offers to him, bids, accepting offers / counters / bids with him, matching, paying a hire with him.
+  Kept: started work, or ScheduledDate ≤ suspension time + SuspensionKeepWindow. Others: CancelContractForSuspension
+  → full refund, no fee, no penalty, task → Draft, customer emailed. Same for an Admin cancel (any of his contracts
+  before approval, not disputed). Only an Admin lifts it (ContractorSuspensionLifted; PenaltyCount is never reset).
+- D-126 – Emails: StartWork reminder at ScheduledDate (contractor, D-114), cancellations and no-show (both sides),
+  rejection with the dispute deadline (contractor), dispute raised (other side + Admins), ruling (both), penalty and lift
+  (contractor), credit (customer), suspension cancel (customer).
+- D-127 – Reconciliation extended (item R).
+
+## 5. Config
+
+| Key | Default | Used for |
+| --- | --- | --- |
+| `Marketplace:CancellationFreeBefore` | 24h | free cancellation |
+| `Marketplace:CancellationFeePercent` | 10 | late customer cancel |
+| `Marketplace:NoShowGracePeriod` | 2h | P12 timer |
+| `Marketplace:NoShowDiscountCreditAmount` | 50 | P15 credit |
+| `Marketplace:DisputeWindowAfterRejection` | 48h | P17 timer, dispute deadline |
+| `Marketplace:ContractorFineAmount` | 50 | fine per penalty 2–5 |
+| `Marketplace:PenaltyLadder` | 1 / 2–5 / 6 | warning / fine / suspension |
+| `Marketplace:PlatformFeePercent`, `PaymentRetryDelay`, `PaymentMaxRetries`, `PayoutMaxRetries` | as before | refunds, payouts |
+| `Marketplace:SuspensionKeepWindow` (**new**, ⚠ not in §10) | 24h | contracts kept after suspension |

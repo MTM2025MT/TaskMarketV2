@@ -76,6 +76,21 @@ public enum GatewayRetryDecision
     NotInProgress = 3,
 }
 
+/// <summary>What the application must do after an Admin recorded a result (D-112).</summary>
+public enum AdminFollowUp
+{
+    None = 1,
+
+    /// <summary>Send RefundEscrowInFull: a capture taken for a cancelled hire, or a refund started again with a new key.</summary>
+    StartRefund = 2,
+
+    /// <summary>Send VoidAuthorization: a void started again with a new key.</summary>
+    StartVoid = 3,
+
+    /// <summary>A hold was found; if the hire is cancelled send VoidAuthorization, otherwise the next attempt voids it (D-083).</summary>
+    VoidHoldIfHireCancelled = 4,
+}
+
 /// <summary>
 /// Escrow for one JobContract (spec section 6) and the only source of truth for money (D-089). Phase 3a covers rows 2.1
 /// and 2.2, the void of D-083, and the confirmation and refund of D-086 and D-091; freeze, release and split come later.
@@ -89,6 +104,9 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
 
     /// <summary>An authorization that never answered turned out to be granted; its hold is voided, not used (D-094).</summary>
     public const string AuthorizationConfirmedLateCode = "authorization_confirmed_late";
+
+    /// <summary>An Admin confirmed with the provider that the operation did not happen (D-112).</summary>
+    public const string AdminDidNotHappenCode = "admin_confirmed_did_not_happen";
 
     public Guid JobContractId { get; private set; }
     public Guid CustomerAccountId { get; private set; }
@@ -127,6 +145,14 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     /// <summary>When the capture started waiting for confirmation (D-086); the 3-day limit counts from here.</summary>
     public DateTime? ConfirmationStartedAtUtc { get; private set; }
 
+    /// <summary>
+    /// 1, and + 1 each time an Admin records that a failed void did not happen (D-112): only then does the void get a new key.
+    /// </summary>
+    public int VoidAttempt { get; private set; } = 1;
+
+    /// <summary>1, and + 1 each time an Admin records that a failed refund did not happen (D-112).</summary>
+    public int RefundAttempt { get; private set; } = 1;
+
     private EscrowPayment() { } // EF Core
 
     /// <summary>Spec section 5 idempotency key, per authorization attempt (D-071).</summary>
@@ -138,11 +164,44 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
     /// </summary>
     public string CaptureIdempotencyKey() => $"{Id}:capture-{AuthorizationAttempt}";
 
-    /// <summary>Spec section 5 idempotency key for releasing the hold of the current attempt (D-083).</summary>
-    public string VoidIdempotencyKey() => $"{Id}:void-{AuthorizationAttempt}";
+    /// <summary>
+    /// Spec section 5 idempotency key for releasing the hold of the current attempt (D-083). After an Admin recorded that a
+    /// failed void did not happen, the next void gets <c>void-{attempt}-{n}</c> (D-112).
+    /// </summary>
+    public string VoidIdempotencyKey() =>
+        VoidAttempt <= 1 ? $"{Id}:void-{AuthorizationAttempt}" : $"{Id}:void-{AuthorizationAttempt}-{VoidAttempt}";
 
-    /// <summary>Spec section 5 idempotency key for refunding the capture of the current attempt (D-091).</summary>
-    public string RefundIdempotencyKey() => $"{Id}:refund-{AuthorizationAttempt}";
+    /// <summary>
+    /// Spec section 5 idempotency key for refunding the capture of the current attempt (D-091). After an Admin recorded that
+    /// a failed refund did not happen, the next refund gets <c>refund-{attempt}-{n}</c> (D-112).
+    /// </summary>
+    public string RefundIdempotencyKey() =>
+        RefundAttempt <= 1 ? $"{Id}:refund-{AuthorizationAttempt}" : $"{Id}:refund-{AuthorizationAttempt}-{RefundAttempt}";
+
+    /// <summary>
+    /// D-109: the operation an Admin must settle, or null when the payment does not need an Admin. An authorization or capture
+    /// that stayed unknown for PaymentConfirmationMaxDuration, or a void or refund that failed for good.
+    /// </summary>
+    public PaymentOperation? StuckOperation => !NeedsAdmin
+        ? null
+        : Status switch
+        {
+            EscrowPaymentStatus.Authorizing => PaymentOperation.Authorize,
+            EscrowPaymentStatus.AwaitingConfirmation => PaymentOperation.Capture,
+            EscrowPaymentStatus.VoidFailed => PaymentOperation.Void,
+            EscrowPaymentStatus.RefundFailed => PaymentOperation.Refund,
+            _ => null,
+        };
+
+    /// <summary>The idempotency key of <see cref="StuckOperation"/>: the key the Admin checks with the provider (D-111).</summary>
+    public string? StuckOperationKey() => StuckOperation switch
+    {
+        PaymentOperation.Authorize => AuthorizationIdempotencyKey(),
+        PaymentOperation.Capture => CaptureIdempotencyKey(),
+        PaymentOperation.Void => VoidIdempotencyKey(),
+        PaymentOperation.Refund => RefundIdempotencyKey(),
+        _ => null,
+    };
 
     /// <summary>
     /// True when the customer's previous authorization still holds money and must be voided first (D-083): a capture
@@ -591,6 +650,86 @@ public sealed class EscrowPayment : AggregateRoot<Guid>
         ReleasedAtUtc = nowUtc;
         AddDomainEvent(new EscrowReleased(Id, JobContractId, CustomerAccountId, Amount) { OccurredOnUtc = nowUtc });
         return Result.Success;
+    }
+
+    /// <summary>
+    /// D-112: an Admin confirmed with the provider that the stuck operation succeeded. The normal success step of that
+    /// operation runs (no gateway call), and NeedsAdmin is cleared. <paramref name="hireStillActive"/> matters for a capture
+    /// only: taken for a cancelled hire, the money is refunded (D-091). Refused unless an Admin is needed.
+    /// </summary>
+    public ErrorOr<AdminFollowUp> RecordAdminSucceeded(string providerReference, bool hireStillActive, DateTime nowUtc)
+    {
+        if (StuckOperation is not { } operation)
+        {
+            return DomainErrors.EscrowPayment.NotWaitingForAdmin;
+        }
+
+        NeedsAdmin = false;
+        switch (operation)
+        {
+            case PaymentOperation.Authorize:
+                // D-094: a hold found late is never used; it must be voided before a new attempt (D-083).
+                RecordAuthorizationConfirmedSucceeded(providerReference, confirmedLater: true, nowUtc);
+                return AdminFollowUp.VoidHoldIfHireCancelled;
+
+            case PaymentOperation.Capture:
+                return RecordCaptureConfirmed(providerReference, hireStillActive, nowUtc)
+                    ? AdminFollowUp.StartRefund
+                    : AdminFollowUp.None;
+
+            case PaymentOperation.Void:
+                Status = EscrowPaymentStatus.Voiding;
+                RecordVoidSucceeded(providerReference, nowUtc);
+                LastFailureCode = null;
+                return AdminFollowUp.None;
+
+            default:
+                Status = EscrowPaymentStatus.Refunding;
+                RecordRefundSucceeded(providerReference, nowUtc);
+                LastFailureCode = null;
+                return AdminFollowUp.None;
+        }
+    }
+
+    /// <summary>
+    /// D-112: an Admin confirmed with the provider that the stuck operation did not happen. An authorization or capture
+    /// fails as if the gateway had said so (the customer may pay again with a new attempt). A void or refund is started once
+    /// more with a new key (<c>-2</c>, <c>-3</c>, ...); this is the only way such a key changes. NeedsAdmin is cleared.
+    /// </summary>
+    public ErrorOr<AdminFollowUp> RecordAdminDidNotHappen(DateTime nowUtc)
+    {
+        if (StuckOperation is not { } operation)
+        {
+            return DomainErrors.EscrowPayment.NotWaitingForAdmin;
+        }
+
+        NeedsAdmin = false;
+        switch (operation)
+        {
+            case PaymentOperation.Authorize:
+                RecordAuthorizationConfirmedFailed(AdminDidNotHappenCode, confirmedLater: true, nowUtc);
+                return AdminFollowUp.None;
+
+            case PaymentOperation.Capture:
+                RecordCaptureConfirmedFailed(AdminDidNotHappenCode, nowUtc);
+                return AdminFollowUp.None;
+
+            case PaymentOperation.Void:
+                VoidAttempt++;
+                Status = EscrowPaymentStatus.Voiding;
+                GatewayRetryCount = 0;
+                LastFailureCode = null;
+                Touch(nowUtc);
+                return AdminFollowUp.StartVoid;
+
+            default:
+                RefundAttempt++;
+                Status = EscrowPaymentStatus.Refunding;
+                GatewayRetryCount = 0;
+                LastFailureCode = null;
+                Touch(nowUtc);
+                return AdminFollowUp.StartRefund;
+        }
     }
 
     private void MarkFunded(string gatewayReference, DateTime nowUtc)
