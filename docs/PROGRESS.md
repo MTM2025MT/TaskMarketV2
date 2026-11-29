@@ -16,10 +16,10 @@ _Last updated: 2026-11-29_
 | Phase 3a – second owner review: payment confirmation, automatic refund, void before a new attempt (D-083, D-086, D-091…D-093) | **Done** | PR #9, merge commit `365eeaa` (`506499d`, `3e980b9`, `3fbebfc`, `59f371c`) |
 | Phase 3a – third owner review: unanswered authorizations confirmed like captures (D-094); D-083, D-086, D-092 approved | **Done** | PR #10, merge commit `08dc87f` (`0e79443`, `0bfa4a6`, `e349b15`, `7e8ebbf`) |
 | Phase 3b – Work, approval, release, payout, reviews (rows 2.13–2.17, 2.24–2.27, P16, P19, P20; D-069, D-095…D-108) | **Done.** Assumptions D-099…D-108 approved 2026-11-28 ([PHASE-3B-REVIEW.md](PHASE-3B-REVIEW.md)) | PR #13, merge commit `f6ee2c7` (`a34c436` review document, `b936e57` build, `12bce7f`) |
-| Phase 4a – Admin payment tools (D-109…D-112) | **Built**, CI green, waits for the owner's merge ([PHASE-4-REVIEW.md](PHASE-4-REVIEW.md)) | PR #15, branch `phase-4a` (`f4e009a` review document, `3fe5232` build) |
-| Phase 4b – Cancellation after funding, no-show, credit, close and repost (rows 2.4–2.8, 2.10–2.12, P12–P15, P22; D-113…D-118, D-126, D-127) | **Built**, CI green, waits for the owner's merge (based on `phase-4a`) | PR #16, branch `phase-4b` (`6e1789b`) |
-| Phase 4c – Reject, dispute, rulings, penalties, fines, suspension (rows 2.9, 2.18–2.23, P14, P17–P22; D-119…D-125) | **Built**, PR open (based on `phase-4b`) | branch `phase-4c` |
-| Phase 5 – Later (real gateway, frontend, SignalR) | Not planned yet | |
+| Phase 4a – Admin payment tools (D-109…D-112) | **Done.** Assumptions approved 2026-11-29 ([PHASE-4-REVIEW.md](PHASE-4-REVIEW.md)) | PR #15, merge commit `2401c9e` (`f4e009a` review document, `3fe5232` build) |
+| Phase 4b – Cancellation after funding, no-show, credit, close and repost (rows 2.4–2.8, 2.10–2.12, P12–P15, P22; D-113…D-118, D-126, D-127) | **Done.** Assumptions approved 2026-11-29 | PR #16 (merged into `phase-4a`, `c66b204`), brought to `main` by PR #18 (`6e1789b`) |
+| Phase 4c – Reject, dispute, rulings, penalties, fines, suspension (rows 2.9, 2.18–2.23, P14, P17–P22; D-119…D-125) | **Done.** Assumptions approved 2026-11-29 | PR #17 (merged into `phase-4b`, `7f52fad`), brought to `main` by PR #18 (`f1b385a`) |
+| Phase 5 – Later (real gateway, frontend, SignalR, check-in code) | Not started; first items under "Planned (Phase 5)" | |
 
 Tests: 352 domain + 253 integration, green locally (Phase 4b ended at 310 + 224, Phase 4a at 274 + 205, Phase 3b at 252 + 193, Phase 3a at 203 + 165, Phase 2 at 130 + 73).
 
@@ -362,9 +362,19 @@ New migration: `dotnet ef migrations add <Name> --project src/TaskMarket.Infrast
 
 ## Next
 
-1. Owner review and merge of PR #15 (4a), #16 (4b) and #17 (4c), in that order; then delete the three branches.
-2. Owner review of the Phase 4 assumptions (marked **Assumption** in D-109 … D-125); D-110 was changed while building.
-3. Phase 5 (real gateway, frontend, SignalR) when the owner starts it.
+1. Owner merge of PR #18 (`phase-4-main` → `main`): it brings Phase 4b and 4c to `main` (PR #16 and #17 were merged into their
+   stacked base branches, see D-128). The branches `phase-4a`, `phase-4b` and `phase-4c` are deleted.
+2. Phase 5 when the owner starts it (see "Planned (Phase 5)").
+
+## Planned (Phase 5)
+
+Owner request, 2026-11-29. Not built; to be planned in a review document like Phase 4.
+
+- **Check-in code:** at the job the customer is shown a check-in code (QR code and 6 digits) for the contract.
+- **StartWork requires it:** the contractor enters or scans the customer's code; StartWork is refused without the right code.
+- **"Customer not present" report with GPS:** the contractor can report that the customer is not there, with his GPS position,
+  so a contractor who came but could not start is not marked no-show.
+- Also still planned: real payment gateway with webhooks, frontend, SignalR chat (spec §13 Phase 5).
 
 ## Open items
 

@@ -3,7 +3,7 @@
 Scope: rows 2.4–2.12, 2.18–2.23, policies P12–P15, P17, P18, P21, P22, Admin tools for payments and disputes (spec §13).
 Three PRs, built in order, each branch based on the previous one: 4a → 4b → 4c.
 
-_Status: approved by the owner on 2026-11-29, including the two assumptions in D-122 and D-123. Built: 4a (PR #15), 4b (PR #16) and 4c (branch `phase-4c`); the tests are named next to each item. Planning answers from the owner (2026-11-28) are included: suspension keeps
+_Status: approved by the owner on 2026-11-29, including the two assumptions in D-122 and D-123. Built and merged: 4a (PR #15), 4b (PR #16), 4c (PR #17), brought to `main` together by PR #18 (D-128); every assumption approved on 2026-11-29. The tests are named next to each item. Planning answers from the owner (2026-11-28) are included: suspension keeps
 login (D-125), RepostTask goes to Draft (D-116), discount credit is issued and shown only (D-115), StartWork reminder
 (D-114)._
 
